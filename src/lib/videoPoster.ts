@@ -106,7 +106,12 @@ export function capturePoster(file: File, timeoutMs = 8000): Promise<Blob | null
       // espera o quadro buscado ser realmente desenhado antes de copiar
       const v = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
       if (v.requestVideoFrameCallback) {
-        v.requestVideoFrameCallback(() => grab());
+        // em vários navegadores o aviso de quadro nunca chega para um vídeo fora da tela:
+        // por isso há um prazo curto de reserva, e o quadro é copiado uma única vez
+        let copiado = false;
+        const copiar = () => { if (copiado) return; copiado = true; window.clearTimeout(reserva); grab(); };
+        const reserva = window.setTimeout(copiar, 500);
+        v.requestVideoFrameCallback(copiar);
         // alguns navegadores só entregam o quadro com o vídeo tocando
         video.play().then(() => video.pause()).catch(() => undefined);
       } else {
