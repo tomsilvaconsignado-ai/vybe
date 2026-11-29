@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { X, Save, Camera, Plus, Trash2, Lock, Check, SlidersHorizontal, UserRound } from 'lucide-react';
 import { CompatibilityPreferences, JointPartner, LocationPrivacy, PreferenceExtras, ProfileType } from '../../types';
 import { uploadPublicMedia } from '../../lib/supabase';
+import { reduzirFoto } from '../../lib/media';
 import {
   INTEREST_OPTIONS,
   OBJECTIVE_OPTIONS,
@@ -119,9 +120,17 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({ isOpen, onCl
       return;
     }
     setUploading(kind);
-    const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+    let leve: File;
+    try {
+      leve = await reduzirFoto(file, kind === 'avatar' ? 640 : 1600);
+    } catch (err) {
+      setUploading(null);
+      notify(err instanceof Error ? err.message : 'Não foi possível processar a imagem.');
+      return;
+    }
+    const extension = leve.name.split('.').pop()?.toLowerCase() || 'jpg';
     // Nome único evita que o navegador mostre a foto antiga do cache
-    const { publicUrl, error } = await uploadPublicMedia(file, `${currentUser.id}/profile/${kind}-${Date.now()}.${extension}`);
+    const { publicUrl, error } = await uploadPublicMedia(leve, `${currentUser.id}/profile/${kind}-${Date.now()}.${extension}`);
     setUploading(null);
     if (error || !publicUrl) {
       notify('Não foi possível enviar a imagem. Tente novamente.');

@@ -3,7 +3,7 @@
 //
 // - Vídeos novos: no envio, o app tira um quadro do próprio vídeo e sobe "<nome>.poster.jpg"
 //   ao lado do arquivo (mesma pasta do usuário no bucket public-media).
-// - Vídeos antigos, sem capa: o endereço ganha "#t=0.1", que faz o navegador desenhar o primeiro quadro.
+// - Vídeos sem capa mostram uma imagem padrão: nenhum vídeo é baixado antes do play (tráfego).
 import React from 'react';
 import { uploadPublicMedia } from './supabase';
 
@@ -20,14 +20,12 @@ export function isVideoUrl(url: string | undefined | null): boolean {
   return Boolean(url && VIDEO_EXT.test(url));
 }
 
-/** Endereço do vídeo que já mostra o primeiro quadro antes do play. */
-export function withFirstFrame(videoUrl: string): string {
-  return videoUrl.includes('#') ? videoUrl : `${videoUrl}#t=0.1`;
-}
+/** Imagem do próprio app (não gasta tráfego do Supabase) para vídeos sem capa. */
+export const CAPA_PADRAO = '/video-capa.svg';
 
 /**
- * Player que só baixa o vídeo quando a pessoa aperta o play, desde que haja capa.
- * Sem capa (vídeo antigo ou privado), baixa só o começo para desenhar o primeiro quadro.
+ * Player que só baixa o vídeo quando a pessoa aperta o play.
+ * Mostra a capa do vídeo; se ela não existir, a imagem padrão do app.
  */
 export const VideoSobDemanda: React.FC<React.VideoHTMLAttributes<HTMLVideoElement> & { url: string }> = ({ url, ...resto }) => {
   const capa = posterOf(url);
@@ -39,8 +37,8 @@ export const VideoSobDemanda: React.FC<React.VideoHTMLAttributes<HTMLVideoElemen
     img.src = capa;
     return () => { img.onerror = null; };
   }, [capa]);
-  const temCapa = Boolean(capa) && capaFalhou !== capa;
-  return React.createElement('video', { ...resto, src: withFirstFrame(url), poster: capa, preload: temCapa ? 'none' : 'metadata' });
+  const poster = capa && capaFalhou !== capa ? capa : CAPA_PADRAO;
+  return React.createElement('video', { ...resto, src: url, poster, preload: 'none' });
 };
 
 /** Tira um quadro do vídeo (no aparelho de quem envia) e devolve um JPEG de até 720 px. */
@@ -127,27 +125,26 @@ export async function uploadPosterFor(file: File, videoPath: string): Promise<vo
     const posterPath = videoPath.replace(VIDEO_EXT, '.poster.jpg');
     await uploadPublicMedia(new File([blob], 'poster.jpg', { type: 'image/jpeg' }), posterPath, true);
   } catch {
-    /* sem capa: o vídeo ainda mostra o primeiro quadro pelo #t */
+    /* sem capa: o player mostra a imagem padrão */
   }
 }
 
-/** Miniatura de vídeo para grades (perfil, álbuns, painel): capa se houver, senão o primeiro quadro. */
+/** Miniatura de vídeo para grades (perfil, álbuns, painel): a capa, se houver. */
 export const VideoThumb: React.FC<{ url: string; className?: string }> = ({ url, className }) => {
   const [posterFailed, setPosterFailed] = React.useState(false);
-  const [videoFailed, setVideoFailed] = React.useState(false);
   const poster = posterOf(url);
   if (poster && !posterFailed) {
     return React.createElement('img', { src: poster, alt: '', loading: 'lazy', className, onError: () => setPosterFailed(true) });
   }
-  if (videoFailed) return React.createElement(MediaFallback, { className, video: true });
-  return React.createElement('video', { src: withFirstFrame(url), muted: true, playsInline: true, preload: 'metadata', className, 'aria-hidden': true, onError: () => setVideoFailed(true) });
+  // sem capa: quadro com o símbolo de play (baixar o vídeo só para desenhar a miniatura custa caro)
+  return React.createElement(MediaFallback, { className, video: true });
 };
 
 /** Quadro neutro quando a mídia não carrega (no lugar do ícone de imagem quebrada). */
 const MediaFallback: React.FC<{ className?: string; video?: boolean }> = ({ className, video }) =>
   React.createElement(
     'span',
-    { className: `${className ?? ''} flex items-center justify-center bg-[radial-gradient(120%_90%_at_20%_0%,#3b0764,#0a0612_70%)] text-white/60 text-[11px]`, role: 'img', 'aria-label': video ? 'Vídeo indisponível' : 'Mídia indisponível' },
+    { className: `${className ?? ''} flex items-center justify-center bg-[radial-gradient(120%_90%_at_20%_0%,#3b0764,#0a0612_70%)] text-white/60 text-[11px]`, role: 'img', 'aria-label': video ? 'Vídeo' : 'Mídia indisponível' },
     video ? '▶' : '•'
   );
 

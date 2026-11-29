@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="900" viewBox="0 0 720 900">
+  <defs>
+    <radialGradient id="f" cx="25%" cy="10%" r="120%">
+      <stop offset="0" stop-color="#3b0764"/>
+      <stop offset="0.75" stop-color="#0a0612"/>
+    </radialGradient>
+  </defs>
+  <rect width="720" height="900" fill="url(#f)"/>
+  <circle cx="360" cy="420" r="78" fill="#ffffff" fill-opacity="0.14" stroke="#ffffff" stroke-opacity="0.55" stroke-width="3"/>
+  <path d="M338 378 L408 420 L338 462 Z" fill="#ffffff"/>
+  <text x="360" y="570" text-anchor="middle" font-family="system-ui, sans-serif" font-size="30" fill="#ffffff" fill-opacity="0.75">Toque para ver o vídeo</text>
+</svg>

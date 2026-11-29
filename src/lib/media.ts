@@ -36,6 +36,34 @@ export async function stripImageMetadata(file: File): Promise<File> {
   return new File([blob], file.name, { type: file.type, lastModified: Date.now() });
 }
 
+/**
+ * Foto de perfil e capa aparecem pequenas e são baixadas muitas vezes: saem em JPG com no máximo
+ * `maiorLado` pixels. GIF fica como está (o canvas perderia a animação).
+ */
+export async function reduzirFoto(file: File, maiorLado: number): Promise<File> {
+  if (!REENCODED_TYPES.includes(file.type)) return file;
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    throw new MediaProcessingError(`Não foi possível processar "${file.name}". Use uma imagem JPG, PNG ou WebP.`);
+  }
+  const escala = Math.min(1, maiorLado / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * escala);
+  canvas.height = Math.round(bitmap.height * escala);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) { bitmap.close(); throw new MediaProcessingError('Seu navegador não conseguiu processar a imagem.'); }
+  ctx.fillStyle = '#000';          // PNG com transparência vira fundo preto, como o do app
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+  if (!blob) throw new MediaProcessingError('Seu navegador não conseguiu processar a imagem.');
+  return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+}
+
 // Versão leve para o feed: a foto 1080x1920 já enquadrada, reduzida a 810x1440 (cerca de 1/3 do peso).
 // Fica ao lado da original com o mesmo nome + ".feed.jpg"; o navegador escolhe a versão pelo tamanho da tela.
 export const FEED_WIDTH = 810;
