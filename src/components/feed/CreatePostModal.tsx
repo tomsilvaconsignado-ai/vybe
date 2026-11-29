@@ -6,6 +6,7 @@ import { notify } from '../common/Feedback';
 import { feedVersion, fitToFrame, FrameMode, MediaProcessingError } from '../../lib/media';
 import { FrameModeToggle } from './FrameModeToggle';
 import { uploadPosterFor, VideoThumb } from '../../lib/videoPoster';
+import { erroDeTamanho, MAX_VIDEO_MB } from '../../lib/limites';
 
 interface CreatePostModalProps {
   isOpen: boolean;
@@ -63,13 +64,14 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({ isOpen, onClos
     setIsUploading(false);
   };
 
-  // Vídeo: um por publicação (fica sozinho, sem fotos), até 20 MB
+  // Vídeo: um por publicação (fica sozinho, sem fotos), até MAX_VIDEO_MB
   const handleUploadVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     if (!['video/mp4', 'video/quicktime'].includes(file.type)) { notify('Envie o vídeo em MP4 ou MOV.'); return; }
-    if (file.size > 20 * 1024 * 1024) { notify(`O vídeo tem ${(file.size / 1048576).toFixed(1)} MB; o limite é 20 MB.`); return; }
+    const grande = erroDeTamanho(file, MAX_VIDEO_MB);
+    if (grande) { notify(grande); return; }
     setIsUploading(true);
     const ext = file.type === 'video/quicktime' ? 'mov' : 'mp4';
     const path = `${currentUser.id}/posts/${crypto.randomUUID()}.${ext}`;
@@ -181,7 +183,7 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({ isOpen, onClos
           </label>
           <label className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-purple-700/50 text-xs font-semibold text-purple-200 hover:bg-purple-950/40 cursor-pointer ${isUploading || (mediaUrls.length > 0 && mediaType === 'image') ? 'opacity-50 pointer-events-none' : ''}`}>
             <Film className="w-4 h-4" />
-            {mediaType === 'video' && mediaUrls.length ? 'Trocar o vídeo' : 'Enviar vídeo (até 20 MB)'}
+            {mediaType === 'video' && mediaUrls.length ? 'Trocar o vídeo' : `Enviar vídeo (até ${MAX_VIDEO_MB} MB)`}
             <input type="file" accept="video/mp4,video/quicktime" className="hidden" onChange={handleUploadVideo} />
           </label>
           {mediaType === 'video' && <p className="text-[12px] text-amber-300/80">Vídeos podem guardar dados de localização do celular. Se preferir, desligue a localização da câmera antes de gravar.</p>}

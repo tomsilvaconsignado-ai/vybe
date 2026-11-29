@@ -25,6 +25,24 @@ export function withFirstFrame(videoUrl: string): string {
   return videoUrl.includes('#') ? videoUrl : `${videoUrl}#t=0.1`;
 }
 
+/**
+ * Player que só baixa o vídeo quando a pessoa aperta o play, desde que haja capa.
+ * Sem capa (vídeo antigo ou privado), baixa só o começo para desenhar o primeiro quadro.
+ */
+export const VideoSobDemanda: React.FC<React.VideoHTMLAttributes<HTMLVideoElement> & { url: string }> = ({ url, ...resto }) => {
+  const capa = posterOf(url);
+  const [capaFalhou, setCapaFalhou] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!capa) return;
+    const img = new Image();
+    img.onerror = () => setCapaFalhou(capa);
+    img.src = capa;
+    return () => { img.onerror = null; };
+  }, [capa]);
+  const temCapa = Boolean(capa) && capaFalhou !== capa;
+  return React.createElement('video', { ...resto, src: withFirstFrame(url), poster: capa, preload: temCapa ? 'none' : 'metadata' });
+};
+
 /** Tira um quadro do vídeo (no aparelho de quem envia) e devolve um JPEG de até 720 px. */
 export function capturePoster(file: File, timeoutMs = 8000): Promise<Blob | null> {
   return new Promise(resolve => {

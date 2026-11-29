@@ -21,9 +21,9 @@ import {
 } from 'lucide-react';
 import { Post } from '../../types';
 import { notify, askConfirm } from '../common/Feedback';
-import { FEED_WIDTH, feedVersionUrl } from '../../lib/media';
+import { feedVersionUrl } from '../../lib/media';
 import { TextoComMencoes } from '../common/TextoComMencoes';
-import { isVideoUrl, posterOf, withFirstFrame } from '../../lib/videoPoster';
+import { isVideoUrl, VideoSobDemanda } from '../../lib/videoPoster';
 
 interface PostCardProps {
   post: Post;
@@ -230,12 +230,10 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
             style={{ transform: `translateX(-${activeMediaIndex * 100}%)` }}
           >
             {isVideo ? (
-              <video
-                src={withFirstFrame(post.mediaUrls[0])}
-                poster={posterOf(post.mediaUrls[0])}
+              <VideoSobDemanda
+                url={post.mediaUrls[0]}
                 controls
                 playsInline
-                preload="metadata"
                 className="w-full h-full object-contain bg-black shrink-0"
                 aria-label={`Vídeo publicado por @${post.user.username}`}
                 onClick={e => e.stopPropagation()}
@@ -243,11 +241,9 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
             ) : post.mediaUrls.map((url, i) => (
               <img
                 key={i}
+                // sempre a versão leve (810px) no feed, quando existe: a original pesa cerca de três vezes mais
                 src={feedVersionUrl(url) ?? url}
-                // versão leve (810px) nas telas comuns; a original (1080px) nas telas grandes ou de alta densidade
-                srcSet={feedVersionUrl(url) ? `${feedVersionUrl(url)} ${FEED_WIDTH}w, ${url} 1080w` : undefined}
-                sizes={feedVersionUrl(url) ? '(max-width: 672px) 100vw, 640px' : undefined}
-                onError={e => { const img = e.currentTarget; if (img.src !== url) { img.srcset = ''; img.src = url; } else setFotoFalhou(true); }}
+                onError={e => { const img = e.currentTarget; if (img.src !== url) { img.src = url; } else setFotoFalhou(true); }}
                 alt={`Foto ${mediaCount > 1 ? `${i + 1} de ${mediaCount} ` : ''}publicada por @${post.user.username}`}
                 width={1080}
                 height={1920}

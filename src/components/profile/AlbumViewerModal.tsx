@@ -4,7 +4,8 @@ import { useApp } from '../../context/AppContext';
 import { MediaAlbum } from '../../types';
 import { deleteAlbum, deleteAlbumItem, uploadAlbumItem } from '../../lib/albums';
 import { notify, askConfirm } from '../common/Feedback';
-import { posterOf, VideoThumb, withFirstFrame } from '../../lib/videoPoster';
+import { VideoSobDemanda, VideoThumb } from '../../lib/videoPoster';
+import { erroDeTamanho } from '../../lib/limites';
 
 interface AlbumViewerModalProps {
   album: MediaAlbum;
@@ -25,8 +26,9 @@ export const AlbumViewerModal: React.FC<AlbumViewerModalProps> = ({ album, isOwn
     const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     for (const [index, file] of files.entries()) {
-      if (file.size > MAX_FILE_MB * 1024 * 1024) {
-        notify(`"${file.name}" excede o limite de ${MAX_FILE_MB} MB.`);
+      const grande = erroDeTamanho(file, MAX_FILE_MB);
+      if (grande) {
+        notify(grande);
         continue;
       }
       setUploading(`Enviando ${index + 1} de ${files.length}...`);
@@ -135,7 +137,7 @@ export const AlbumViewerModal: React.FC<AlbumViewerModalProps> = ({ album, isOwn
         <div className="fixed inset-0 z-[60] bg-black/95 flex items-center justify-center p-4" onClick={() => setViewIndex(null)}>
           <div className="relative max-w-4xl w-full flex items-center justify-center" onClick={e => e.stopPropagation()}>
             {current.type === 'video' ? (
-              <video src={withFirstFrame(current.url)} poster={posterOf(current.url)} preload="metadata" playsInline controls controlsList="nodownload noremoteplayback" disablePictureInPicture className="max-h-[80vh] rounded-2xl" />
+              <VideoSobDemanda key={current.url} url={current.url} playsInline controls controlsList="nodownload noremoteplayback" disablePictureInPicture className="max-h-[80vh] rounded-2xl" />
             ) : (
               <img src={current.url} alt={current.caption ?? ''} className="max-h-[80vh] max-w-full rounded-2xl object-contain" />
             )}

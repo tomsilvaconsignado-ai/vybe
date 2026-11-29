@@ -873,6 +873,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = async () => {
     await supabase.auth.signOut();
+    // fotos guardadas neste aparelho saem junto com a conta
+    void window.caches?.delete('vy-midia-v1');
     esquecerCodigo();
     setIsAdminModeInternal(false);
     setActiveTab('feed');

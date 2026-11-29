@@ -17,6 +17,7 @@ import { ResetPasswordModal } from './components/auth/ResetPasswordModal';
 import { MediaProtection } from './components/layout/MediaProtection';
 import { IntroSplash } from './components/layout/IntroSplash';
 import { FeedbackHost } from './components/common/Feedback';
+import { ServicoIndisponivel } from './components/common/ServicoIndisponivel';
 
 // Tela inicial carrega junto; as demais são baixadas sob demanda (pacote inicial menor)
 import { FeedView } from './components/feed/FeedView';
@@ -215,6 +216,7 @@ export default function App() {
       <AppContent />
       <IntroSplash />
       <FeedbackHost />
+      <ServicoIndisponivel />
     </AppProvider>
   );
 }

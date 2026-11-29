@@ -6,7 +6,9 @@ import { notify } from '../common/Feedback';
 import { fitToFrame, FrameMode, MediaProcessingError } from '../../lib/media';
 import { FrameModeToggle } from './FrameModeToggle';
 
-const MAX_MB = 20;
+import { erroDeTamanho } from '../../lib/limites';
+
+const MAX_MB = 20;   // fotos; vídeos têm teto próprio em lib/limites
 
 export const StoryComposer: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { currentUser, refreshStories } = useApp();
@@ -49,8 +51,9 @@ export const StoryComposer: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     const picked = e.target.files?.[0];
     e.target.value = '';
     if (!picked) return;
-    if (picked.size > MAX_MB * 1024 * 1024) {
-      notify(`O arquivo deve ter no máximo ${MAX_MB} MB.`);
+    const grande = erroDeTamanho(picked, MAX_MB);
+    if (grande) {
+      notify(grande);
       return;
     }
     setSource(picked);

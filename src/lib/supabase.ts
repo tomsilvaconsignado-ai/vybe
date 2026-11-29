@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { stripImageMetadata } from './media';
+import { criarFetchVigiado } from './restricao';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
@@ -30,7 +31,8 @@ export const authLinkError: string | null = (() => {
 
 export const supabase = createClient(
   supabaseUrl || 'https://placeholder.supabase.co',
-  supabaseAnonKey || 'placeholder-anon-key'
+  supabaseAnonKey || 'placeholder-anon-key',
+  { global: { fetch: criarFetchVigiado() } }
 );
 
 // URL para onde os links de e-mail (confirmação / redefinição de senha) retornam.
@@ -41,6 +43,7 @@ export const authRedirectUrl = (): string => `${window.location.origin}/`;
 export function translateAuthError(message: string | undefined | null): string {
   if (!message) return 'Ocorreu um erro inesperado. Tente novamente.';
   const m = message.toLowerCase();
+  if (m.includes('restricted due to')) return 'O Vybelog está temporariamente indisponível. Tente novamente mais tarde.';
   if (m.includes('invalid login credentials')) return 'E-mail ou senha incorretos.';
   if (m.includes('email not confirmed')) return 'Confirme seu e-mail pelo link que enviamos antes de entrar.';
   if (m.includes('user already registered')) return 'Já existe uma conta com este e-mail.';
@@ -74,7 +77,7 @@ export async function uploadToBucket(bucket: 'public-media' | 'private-vaults', 
     return err instanceof Error ? err : new Error('Não foi possível processar a imagem.');
   }
   const { error } = await supabase.storage.from(bucket).upload(path, clean, {
-    cacheControl: '3600',
+    cacheControl: '31536000',   // caminho único por arquivo: pode ficar um ano no navegador
     contentType: clean.type || undefined
   });
   return error;

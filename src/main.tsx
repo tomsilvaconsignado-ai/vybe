@@ -9,6 +9,7 @@ import { conviteDoEndereco, guardarConvite } from './lib/convite';
 import { registrarVisita } from './lib/crescimento';
 import { destinoCompartilhado } from './lib/rotas';
 import { prepararImagemDaMarca } from './lib/compartilhar';
+import { registrarServiceWorker } from './lib/push';
 
 // Link de convite (/convite/<código> ou ?convite=): guarda o código para o cadastro e limpa o endereço
 {
@@ -27,6 +28,8 @@ import { prepararImagemDaMarca } from './lib/compartilhar';
 }
 // imagem do Vybelog pronta para ir junto nos compartilhamentos
 prepararImagemDaMarca();
+// o service worker guarda as fotos públicas no aparelho (menos tráfego) e recebe as notificações
+void registrarServiceWorker();
 
 // Arquivo de uma versão anterior que já não existe no servidor (site publicado de novo
 // com a aba aberta): recarrega uma vez para pegar a versão nova em vez de quebrar a tela.

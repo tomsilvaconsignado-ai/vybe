@@ -1,3 +1,4 @@
+import { erroDeTamanho } from './limites';
 import { supabase } from './supabase';
 import { formatRelativeTime } from './social';
 import { avatarOrDefault } from './profiles';
@@ -16,13 +17,14 @@ const CHAT_MEDIA_TYPES: Record<string, string> = {
   'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg',
 };
 export const CHAT_MEDIA_ACCEPT = Object.keys(CHAT_IMAGE_TYPES).concat(['video/mp4', 'video/quicktime']).join(',');
-const CHAT_MEDIA_MAX_BYTES = 25 * 1024 * 1024;
+const CHAT_MEDIA_MAX_MB = 25;   // vídeos têm teto próprio em lib/limites
 
 export async function uploadChatMedia(conversationId: string, me: string, file: File): Promise<{ path: string | null; error: string | null }> {
   const tipo = file.type.split(';')[0]!;
   const ext = CHAT_MEDIA_TYPES[tipo];
   if (!ext) return { path: null, error: 'Envie uma foto, GIF, vídeo (MP4/MOV) ou áudio.' };
-  if (file.size > CHAT_MEDIA_MAX_BYTES) return { path: null, error: 'O arquivo pode ter no máximo 25 MB.' };
+  const grande = erroDeTamanho(file, CHAT_MEDIA_MAX_MB);
+  if (grande) return { path: null, error: grande };
   let clean: File = file;
   if (CHAT_IMAGE_TYPES[tipo]) {
     try {
