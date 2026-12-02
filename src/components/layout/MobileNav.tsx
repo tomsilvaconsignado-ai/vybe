@@ -1,5 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
+import { contarPendencias } from '../../lib/pendencias';
 import { Home, Compass, MessageCircle, CalendarHeart, Hash } from 'lucide-react';
 
 // Barra de baixo do celular: só ícones (como no Instagram). A aba ativa ganha o ícone cheio
@@ -17,7 +18,7 @@ export const MobileNav: React.FC = () => {
 
   if (!isLoggedIn) return null;
 
-  const unreadMsgs = Array.isArray(conversations) ? conversations.reduce((acc, c) => acc + (c?.unreadCount || 0), 0) : 0;
+  const unreadMsgs = contarPendencias(conversations, currentUser?.id).total;
 
   const tabs = [
     { id: 'feed', label: 'Início', icon: Home },

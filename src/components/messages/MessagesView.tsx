@@ -410,7 +410,7 @@ export const MessagesView: React.FC = () => {
     const naoLidas = conv.unreadCount > 0;
     const minhaUltima = conv.lastMessage?.senderId === currentUser.id;
     const previa = conv.lastMessage?.content || resumoMidia(conv.lastMessage?.mediaUrl) || (pedido ? 'Quer conversar com você' : 'Diga oi 👋');
-    return (
+    const linha = (
       <button
         type="button"
         onClick={() => setSelectedConversationId(conv.id)}
@@ -430,14 +430,27 @@ export const MessagesView: React.FC = () => {
             {!pedido && conv.lastMessage?.createdAt && <span className="shrink-0">· {conv.lastMessage.createdAt}</span>}
           </p>
         </div>
-        {pedido ? (
-          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 shrink-0">Nova</span>
-        ) : naoLidas ? (
+        {!pedido && naoLidas ? (
           <span className="min-w-[22px] h-[22px] px-1.5 rounded-full fundo-neon text-white text-[11px] font-bold flex items-center justify-center shrink-0 shadow-[0_0_14px_-2px_rgba(236,72,153,0.8)]">
             {conv.unreadCount}
           </span>
         ) : null}
       </button>
+    );
+    if (!pedido) return linha;
+    // Pedido recebido: aceitar direto da lista, sem precisar abrir a conversa
+    return (
+      <div className="flex items-center gap-2 pr-3">
+        <div className="flex-1 min-w-0">{linha}</div>
+        <button
+          type="button"
+          onClick={() => acceptMessageRequest(conv.id)}
+          aria-label={`Aceitar conversa com ${part.displayName}`}
+          className="shrink-0 px-4 py-2 rounded-full text-xs font-bold text-white bg-purple-600 hover:bg-purple-500 shadow cursor-pointer"
+        >
+          Aceitar
+        </button>
+      </div>
     );
   };
 
@@ -525,6 +538,20 @@ export const MessagesView: React.FC = () => {
           </div>
 
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pt-1" aria-label="Lista de conversas">
+            {/* Pedidos esperando: aviso no topo das conversas para não ficarem esquecidos na outra aba */}
+            {activeTab === 'chats' && !busca && pendingRequests.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('requests')}
+                className="mx-3 mt-2 mb-1 w-[calc(100%-1.5rem)] flex items-center gap-3 px-4 py-3 rounded-2xl text-left bg-gradient-to-r from-purple-600/25 to-rose-500/20 border border-purple-500/40 hover:border-purple-400 cursor-pointer"
+              >
+                <span className="min-w-[28px] h-7 px-2 rounded-full bg-rose-500 text-white text-sm font-extrabold flex items-center justify-center">{pendingRequests.length}</span>
+                <span className="flex-1 text-[14px] leading-snug text-white">
+                  <b>{pendingRequests.length === 1 ? '1 pessoa quer' : `${pendingRequests.length} pessoas querem`} conversar com você.</b>
+                  <span className="block text-[12px] text-zinc-300">Toque para ver e aceitar</span>
+                </span>
+              </button>
+            )}
             {listaVisivel.length > 0 ? (
               listaVisivel.map(conv => <ItemConversa key={conv.id} conv={conv} pedido={activeTab === 'requests'} />)
             ) : (

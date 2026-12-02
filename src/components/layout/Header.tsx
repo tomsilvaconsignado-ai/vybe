@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { contarPendencias } from '../../lib/pendencias';
 import logoUrl from '../../assets/logo.png';
 import logoTextoUrl from '../../assets/logo-texto.png';
 import { 
@@ -50,7 +51,7 @@ export const Header: React.FC = () => {
   }, [isLoggedIn]);
 
   const unreadNotifications = Array.isArray(notifications) ? notifications.filter(n => !n.read).length : 0;
-  const unreadMessages = Array.isArray(conversations) ? conversations.reduce((acc, c) => acc + (c?.unreadCount || 0), 0) : 0;
+  const unreadMessages = contarPendencias(conversations, currentUser?.id).total;
 
   return (
     <header className="sticky top-0 z-40 bg-fundo/80 backdrop-blur-xl backdrop-saturate-150 border-b border-white/[0.06] px-3 sm:px-4 lg:px-8 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] transition-all">

@@ -6396,3 +6396,103 @@ REVOKE EXECUTE ON FUNCTION public.rating_campaign_current(), public.rating_respo
 GRANT EXECUTE ON FUNCTION public.rating_campaign_current(), public.rating_respond(UUID, INTEGER, TEXT),
   public.admin_rating_launch(TEXT, TEXT, TIMESTAMPTZ, TEXT), public.admin_rating_close(UUID, TEXT),
   public.admin_rating_campaigns(), public.admin_rating_list(UUID) TO authenticated;
+
+-- ==============================================================================
+-- 29. AVISO DE MENSAGENS POR E-MAIL (quem tem conversa esperando e não voltou)
+-- Todo dia às 19h de Brasília (22h UTC) o banco acorda a Edge Function `avisos-mensagens`,
+-- que pede a lista abaixo e manda um e-mail discreto (sem quem escreveu nem o conteúdo).
+-- Entra quem tem mensagem recebida, não lida, de 3 h a 14 dias atrás, e não entrou no app
+-- depois dela. Conversa silenciada, arquivada (inclui pedido recusado) ou com bloqueio não
+-- conta. No máximo um aviso a cada 2 dias, e só se chegou algo depois do último aviso.
+-- E-mail descadastrado (email_descadastros) não recebe.
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.email_avisos_mensagens (
+  user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  enviado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ate TIMESTAMPTZ NOT NULL,          -- mensagem mais recente já avisada
+  total INTEGER NOT NULL DEFAULT 1
+);
+ALTER TABLE public.email_avisos_mensagens ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.email_avisos_mensagens FROM anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.avisos_mensagens_candidatos(p_limit INTEGER DEFAULT 80)
+RETURNS TABLE (user_id UUID, email TEXT, nome TEXT, conversas INTEGER, pedidos INTEGER, ultima TIMESTAMPTZ)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  WITH pendentes AS (
+    SELECT cp.user_id, cp.conversation_id,
+           (c.is_pending_request AND c.created_by IS DISTINCT FROM cp.user_id) AS pedido,
+           max(m.created_at) AS ultima
+    FROM public.conversation_participants cp
+    JOIN public.conversations c ON c.id = cp.conversation_id
+    JOIN public.messages m ON m.conversation_id = cp.conversation_id
+    WHERE NOT coalesce(cp.is_archived, false) AND NOT coalesce(cp.is_muted, false)
+      AND m.sender_id <> cp.user_id
+      AND m.created_at > coalesce(cp.last_read_at, '-infinity'::timestamptz)
+      AND m.created_at < now() - INTERVAL '3 hours'
+      AND m.created_at > now() - INTERVAL '14 days'
+      AND NOT EXISTS (SELECT 1 FROM public.user_blocks b
+                      WHERE (b.blocker_id = cp.user_id AND b.blocked_id = m.sender_id)
+                         OR (b.blocker_id = m.sender_id AND b.blocked_id = cp.user_id))
+    GROUP BY 1, 2, 3
+  ), por_pessoa AS (
+    SELECT p.user_id,
+           count(*) FILTER (WHERE NOT p.pedido)::int AS conversas,
+           count(*) FILTER (WHERE p.pedido)::int AS pedidos,
+           max(p.ultima) AS ultima
+    FROM pendentes p GROUP BY 1
+  )
+  SELECT u.id, lower(u.email), coalesce(nullif(pr.display_name, ''), pr.username, ''), pp.conversas, pp.pedidos, pp.ultima
+  FROM por_pessoa pp
+  JOIN auth.users u ON u.id = pp.user_id
+  JOIN public.profiles pr ON pr.id = pp.user_id
+  LEFT JOIN public.user_presence pres ON pres.user_id = pp.user_id
+  LEFT JOIN public.email_avisos_mensagens e ON e.user_id = pp.user_id
+  WHERE u.email IS NOT NULL AND u.email_confirmed_at IS NOT NULL
+    AND pr.status NOT IN ('suspended', 'blocked')
+    AND coalesce(pres.last_seen_at, '-infinity'::timestamptz) < pp.ultima
+    AND NOT EXISTS (SELECT 1 FROM public.email_descadastros d WHERE d.email = lower(u.email))
+    AND (e.user_id IS NULL OR (e.enviado_em < now() - INTERVAL '2 days' AND e.ate < pp.ultima))
+  ORDER BY pp.ultima DESC
+  LIMIT greatest(least(coalesce(p_limit, 80), 200), 0);
+$$;
+
+CREATE OR REPLACE FUNCTION public.avisos_mensagens_registrar(p_user UUID, p_ate TIMESTAMPTZ)
+RETURNS VOID LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+  INSERT INTO public.email_avisos_mensagens (user_id, enviado_em, ate) VALUES (p_user, now(), p_ate)
+  ON CONFLICT (user_id) DO UPDATE
+    SET enviado_em = now(), ate = greatest(public.email_avisos_mensagens.ate, EXCLUDED.ate),
+        total = public.email_avisos_mensagens.total + 1;
+$$;
+
+-- Acorda a Edge Function (mesmo esquema do push: URL em app_settings, segredo no Vault)
+CREATE OR REPLACE FUNCTION public.avisos_mensagens_disparar() RETURNS VOID
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE url TEXT; segredo TEXT;
+BEGIN
+  IF to_regprocedure('net.http_post(text,jsonb,jsonb,jsonb,integer)') IS NULL THEN RETURN; END IF;
+  SELECT value INTO url FROM public.app_settings WHERE key = 'avisos.function_url';
+  IF url IS NULL THEN RETURN; END IF;
+  BEGIN
+    EXECUTE 'SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = $1' INTO segredo USING 'vybelog_avisos_secret';
+  EXCEPTION WHEN OTHERS THEN segredo := NULL;
+  END;
+  IF segredo IS NULL THEN RETURN; END IF;
+  EXECUTE 'SELECT net.http_post(url := $1, body := $2, headers := $3, timeout_milliseconds := 60000)'
+    USING url, '{}'::jsonb, jsonb_build_object('Content-Type', 'application/json', 'x-avisos-secret', segredo);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.avisos_mensagens_candidatos(INTEGER), public.avisos_mensagens_registrar(UUID, TIMESTAMPTZ),
+  public.avisos_mensagens_disparar() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.avisos_mensagens_candidatos(INTEGER), public.avisos_mensagens_registrar(UUID, TIMESTAMPTZ)
+  TO service_role;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_cron') THEN
+    CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
+    PERFORM cron.schedule('vybelog-aviso-mensagens', '0 22 * * *', 'SELECT public.avisos_mensagens_disparar()');
+  END IF;
+EXCEPTION WHEN OTHERS THEN
+  RAISE NOTICE 'Agendamento do aviso de mensagens não criado: %', SQLERRM;
+END $$;

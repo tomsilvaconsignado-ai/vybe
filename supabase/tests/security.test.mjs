@@ -1285,5 +1285,50 @@ console.log('\nAvaliação do aplicativo (campanhas)');
   r.rows[0].n === 3 ? ok('lançar e encerrar ficam na auditoria') : bad('auditoria: ' + r.rows[0].n);
 }
 
+console.log('\nAviso de mensagens por e-mail');
+{
+  // B tem mensagens de A não lidas em convAB, recebidas há 5 h, e não entrou depois delas
+  await db.query(`UPDATE messages SET created_at = now() - interval '5 hours' WHERE conversation_id = $1`, [convAB]);
+  await db.query(`UPDATE conversation_participants SET last_read_at = now() - interval '10 hours', is_muted = false, is_archived = false WHERE conversation_id = $1 AND user_id = $2`, [convAB, ids.b]);
+  await db.query(`DELETE FROM user_presence WHERE user_id = $1`, [ids.b]);
+  const quem = async () => (await db.query(`SELECT * FROM public.avisos_mensagens_candidatos(80)`)).rows;
+  await expectFail('membro não lista quem recebe aviso', ids.a, `SELECT * FROM public.avisos_mensagens_candidatos(80)`);
+  await expectFail('membro não marca aviso como enviado', ids.a, `SELECT public.avisos_mensagens_registrar($1, now())`, [ids.b]);
+  let lista = await quem();
+  let b = lista.find((x) => x.user_id === ids.b);
+  // (nos testes anteriores B recebeu advertência e trocou de e-mail: advertido continua recebendo)
+  const emailB = (await db.query(`SELECT lower(email) AS e FROM auth.users WHERE id = $1`, [ids.b])).rows[0].e;
+  b && b.email === emailB && b.conversas >= 1 && b.pedidos === 0 ? ok('B, com conversa não lida, entra na lista (mesmo advertido)') : bad('B fora da lista: ' + JSON.stringify(lista));
+  !lista.some((x) => x.user_id === ids.v) ? ok('conversa recusada (arquivada) não gera aviso') : bad('vítima recebeu aviso de conversa arquivada');
+  !lista.some((x) => x.user_id === ids.a) ? ok('quem só enviou não recebe aviso') : bad('A recebeu aviso das próprias mensagens');
+
+  await db.query(`UPDATE conversation_participants SET is_muted = true WHERE conversation_id = $1 AND user_id = $2`, [convAB, ids.b]);
+  !(await quem()).some((x) => x.user_id === ids.b) ? ok('conversa silenciada não gera aviso') : bad('silenciada gerou aviso');
+  await db.query(`UPDATE conversation_participants SET is_muted = false WHERE conversation_id = $1 AND user_id = $2`, [convAB, ids.b]);
+
+  await db.query(`INSERT INTO user_presence (user_id, last_seen_at) VALUES ($1, now()) ON CONFLICT (user_id) DO UPDATE SET last_seen_at = now()`, [ids.b]);
+  !(await quem()).some((x) => x.user_id === ids.b) ? ok('quem entrou depois da mensagem não recebe aviso') : bad('aviso para quem já entrou');
+  await db.query(`DELETE FROM user_presence WHERE user_id = $1`, [ids.b]);
+
+  await db.query(`INSERT INTO email_descadastros (email) VALUES ($1)`, [emailB]);
+  !(await quem()).some((x) => x.user_id === ids.b) ? ok('e-mail descadastrado não recebe aviso') : bad('descadastrado recebeu aviso');
+  await db.query(`DELETE FROM email_descadastros WHERE email = $1`, [emailB]);
+
+  await db.query(`UPDATE profiles SET status = 'suspended' WHERE id = $1`, [ids.b]);
+  !(await quem()).some((x) => x.user_id === ids.b) ? ok('conta suspensa não recebe aviso') : bad('suspenso recebeu aviso');
+  await db.query(`UPDATE profiles SET status = 'warned' WHERE id = $1`, [ids.b]);
+
+  b = (await quem()).find((x) => x.user_id === ids.b);
+  await db.query(`SELECT public.avisos_mensagens_registrar($1, $2)`, [ids.b, b.ultima]);
+  !(await quem()).some((x) => x.user_id === ids.b) ? ok('depois do aviso, não repete sem novidade') : bad('aviso repetido');
+  await db.query(`UPDATE email_avisos_mensagens SET enviado_em = now() - interval '3 days' WHERE user_id = $1`, [ids.b]);
+  !(await quem()).some((x) => x.user_id === ids.b) ? ok('3 dias depois, sem mensagem nova, continua sem aviso') : bad('aviso sem mensagem nova');
+  await db.query(`UPDATE email_avisos_mensagens SET ate = now() - interval '1 day' WHERE user_id = $1`, [ids.b]);
+  (await quem()).some((x) => x.user_id === ids.b) ? ok('com mensagem nova depois do último aviso, volta a avisar') : bad('não avisou de mensagem nova');
+  await db.query(`UPDATE email_avisos_mensagens SET enviado_em = now() - interval '1 hour' WHERE user_id = $1`, [ids.b]);
+  !(await quem()).some((x) => x.user_id === ids.b) ? ok('no máximo um aviso a cada 2 dias') : bad('aviso antes de 2 dias');
+  await expectFail('membro não lê o registro de avisos', ids.b, `SELECT * FROM email_avisos_mensagens`);
+}
+
 console.log(failures ? `\n${failures} FALHA(S)` : '\nTodos os testes passaram');
 process.exit(failures ? 1 : 0);

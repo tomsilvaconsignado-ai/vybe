@@ -1,5 +1,6 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
+import { contarPendencias } from '../../lib/pendencias';
 import { 
   Home, 
   Compass, 
@@ -37,7 +38,7 @@ export const Sidebar: React.FC = () => {
   } = useApp();
 
   const unreadNotifs = Array.isArray(notifications) ? notifications.filter(n => !n.read).length : 0;
-  const unreadMsgs = Array.isArray(conversations) ? conversations.reduce((acc, c) => acc + (c?.unreadCount || 0), 0) : 0;
+  const unreadMsgs = contarPendencias(conversations, currentUser?.id).total;
 
   const navItems = [
     { id: 'feed', label: 'Início', icon: Home, badge: null },
