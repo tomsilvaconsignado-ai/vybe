@@ -1214,7 +1214,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const { status, error } = await joinCommunity(communityId, message);
       if (error) notify(error);
       else if (status === 'requested') notify('Pedido enviado! A moderação da comunidade vai analisar.');
-      else if (status === 'joined') notify(`Bem-vindo(a) a ${community.name}!`);
+      else if (status === 'joined') { notify(`Bem-vindo(a) a ${community.name}!`); avisarAcaoMissao(); }
     }
     await refreshCommunities();
   };
@@ -1242,6 +1242,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notify(error);
       return false;
     }
+    avisarAcaoMissao();
     // A mensagem chega também pelo Realtime; recarregar garante consistência se o Realtime falhar
     await loadConversationMessages(conversationId);
     await refreshConversations();

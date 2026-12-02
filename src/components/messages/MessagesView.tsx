@@ -32,6 +32,7 @@ import { EmojiPicker, isEmojiOnly } from '../common/EmojiPicker';
 import { CHAT_MEDIA_ACCEPT, uploadChatMedia, searchMyMessages, type MessageSearchHit } from '../../lib/messaging';
 import { useEstadoSalvo } from '../../lib/estadoSalvo';
 import { GravadorDeAudio, MidiaDaMensagem, tipoDaMidia, useAlturaVisivel, useDigitando } from './ChatExtras';
+import { AvisoPushConversa } from '../notifications/AvisoPushConversa';
 import {
   BarraDeResposta, BotaoResponderTrecho, CitacaoNaBolha, EscolherTrecho, MenuDaMensagem, ReacoesDaBolha, useGestosDaBolha, useSelecaoNasBolhas,
   type Resposta,
@@ -657,6 +658,9 @@ export const MessagesView: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {/* depois de mandar uma mensagem, o momento certo para pedir os avisos do aparelho */}
+            {ultimaMinha && <AvisoPushConversa nome={otherParticipant.displayName} />}
 
             {awaitingTheirAcceptance && (
               <div className="shrink-0 px-4 py-2.5 bg-purple-950/40 border-b border-purple-800/40 text-xs text-purple-200 flex items-start gap-2">

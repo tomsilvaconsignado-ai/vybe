@@ -1058,7 +1058,8 @@ const missoes = async (uid) => (await as(uid, `SELECT public.my_missions() AS m`
 
 let mm = await missoes(mi.m);
 mm.hoje.concluido === false && mm.sequencia.atual === 0 ? ok('começa sem missão do dia e sem sequência') : bad('estado inicial errado: ' + JSON.stringify(mm.sequencia));
-mm.boas_vindas.itens.length === 6 && mm.boas_vindas.itens.every((i) => !i.feito) ? ok('boas-vindas com 6 itens pendentes') : bad('boas-vindas: ' + JSON.stringify(mm.boas_vindas));
+mm.boas_vindas.itens.length === 8 && mm.boas_vindas.itens.every((i) => !i.feito) ? ok('boas-vindas com 8 itens pendentes') : bad('boas-vindas: ' + JSON.stringify(mm.boas_vindas));
+mm.boas_vindas.itens.slice(0, 2).map((i) => i.chave).join() === 'conversa,comunidade' ? ok('puxar conversa e entrar numa comunidade vêm primeiro') : bad('ordem: ' + mm.boas_vindas.itens.map((i) => i.chave));
 await expectFail('anônimo não consulta missões', null, `SELECT public.my_missions()`);
 await expectFail('ninguém grava a própria sequência direto na tabela', mi.m, `UPDATE user_streaks SET current_days = 99 WHERE user_id = $1`, [mi.m]);
 await expectFail('ninguém cria sequência direto na tabela', mi.autor, `INSERT INTO user_streaks (user_id, current_days) VALUES ($1, 50)`, [mi.autor]);
@@ -1118,6 +1119,15 @@ mm = await missoes(mi.m);
 !itemMissao(mm.boas_vindas.itens, 'convidar').feito && !mm.boas_vindas.recompensa_recebida ? ok('sem ninguém abrir o convite, falta a última missão') : bad('convite contou sem visita');
 const codigo = (await db.query(`SELECT public.growth_code_for($1) AS c`, [mi.m])).rows[0].c;
 await db.query(`INSERT INTO growth_visits (code, visits) VALUES ($1, 1) ON CONFLICT (code, day) DO UPDATE SET visits = growth_visits.visits + 1`, [codigo]);
+mm = await missoes(mi.m);
+!mm.boas_vindas.recompensa_recebida && !itemMissao(mm.boas_vindas.itens, 'conversa').feito && !itemMissao(mm.boas_vindas.itens, 'comunidade').feito
+  ? ok('ainda faltam puxar conversa e entrar numa comunidade') : bad('boas-vindas sem conversa/comunidade: ' + JSON.stringify(mm.boas_vindas));
+const convMi = (await as(mi.m, `SELECT public.start_conversation($1) AS id`, [mi.autor])).rows[0].id;
+await as(mi.m, `INSERT INTO messages (conversation_id, sender_id, content) VALUES ($1, $2, 'oi, tudo bem?')`, [convMi, mi.m]);
+const comMi = (await db.query(`INSERT INTO communities (name, slug, description, cover_url, category) VALUES ('Missões', 'missoes-teste', 'teste', '', 'geral') RETURNING id`)).rows[0].id;
+mm = await missoes(mi.m);
+itemMissao(mm.boas_vindas.itens, 'conversa').feito && !mm.boas_vindas.recompensa_recebida ? ok('mandar a 1ª mensagem conta (sem prêmio ainda)') : bad('conversa: ' + JSON.stringify(mm.boas_vindas));
+await db.query(`INSERT INTO community_members (community_id, user_id) VALUES ($1, $2)`, [comMi, mi.m]);
 const antes = (await db.query(`SELECT featured_until FROM profile_growth WHERE user_id = $1`, [mi.m])).rows[0].featured_until;
 mm = await missoes(mi.m);
 mm.boas_vindas.recompensa_recebida && mm.novidade?.tipo === 'boas_vindas' ? ok('boas-vindas completas dão o prêmio') : bad('boas-vindas: ' + JSON.stringify(mm.boas_vindas) + JSON.stringify(mm.novidade));

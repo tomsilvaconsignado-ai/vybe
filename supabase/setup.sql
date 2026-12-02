@@ -5678,7 +5678,7 @@ DECLARE
   p public.profiles;
   s public.user_streaks;
   tem_foto BOOLEAN; tem_bio BOOLEAN; publicou_algum BOOLEAN;
-  n_seguindo INT; n_comentados INT; convite BOOLEAN;
+  n_seguindo INT; n_comentados INT; convite BOOLEAN; puxou_conversa BOOLEAN; em_comunidade BOOLEAN;
   n_curtidas INT; n_comentarios_hoje INT; n_publicou INT;
   hoje_ok BOOLEAN;
   premio_marco INT := 0; novidade JSONB := NULL;
@@ -5701,7 +5701,11 @@ BEGIN
    WHERE c.user_id = me AND po.user_id <> me;
   convite := EXISTS (SELECT 1 FROM public.growth_codes gc JOIN public.growth_visits gv ON gv.code = gc.code WHERE gc.user_id = me AND gv.visits > 0)
           OR EXISTS (SELECT 1 FROM public.growth_referrals r WHERE r.referrer_id = me);
-  IF tem_foto AND tem_bio AND publicou_algum AND n_seguindo >= 5 AND n_comentados >= 3 AND convite AND s.welcome_rewarded_at IS NULL THEN
+  -- puxar conversa e entrar numa comunidade: o que mais faz a pessoa voltar (alguém responde)
+  puxou_conversa := EXISTS (SELECT 1 FROM public.messages WHERE sender_id = me);
+  em_comunidade := EXISTS (SELECT 1 FROM public.community_members WHERE user_id = me);
+  IF tem_foto AND tem_bio AND publicou_algum AND n_seguindo >= 5 AND n_comentados >= 3 AND convite
+     AND puxou_conversa AND em_comunidade AND s.welcome_rewarded_at IS NULL THEN
     UPDATE public.user_streaks SET welcome_rewarded_at = now(), updated_at = now() WHERE user_id = me RETURNING * INTO s;
     PERFORM public.missao_destaque(me, 3);
     PERFORM public.missao_avisar(me, 'Missões de boas-vindas concluídas!',
@@ -5741,6 +5745,8 @@ BEGIN
     'boas_vindas', jsonb_build_object(
       'recompensa_recebida', s.welcome_rewarded_at IS NOT NULL,
       'itens', jsonb_build_array(
+        jsonb_build_object('chave', 'conversa', 'feito', puxou_conversa, 'progresso', puxou_conversa::int, 'meta', 1),
+        jsonb_build_object('chave', 'comunidade', 'feito', em_comunidade, 'progresso', em_comunidade::int, 'meta', 1),
         jsonb_build_object('chave', 'foto', 'feito', tem_foto, 'progresso', tem_foto::int, 'meta', 1),
         jsonb_build_object('chave', 'bio', 'feito', tem_bio, 'progresso', tem_bio::int, 'meta', 1),
         jsonb_build_object('chave', 'publicar', 'feito', publicou_algum, 'progresso', publicou_algum::int, 'meta', 1),

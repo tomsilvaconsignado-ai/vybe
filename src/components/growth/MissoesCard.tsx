@@ -2,7 +2,7 @@
 // O banco calcula o progresso a partir das ações reais e concede os prêmios (destaque no Descobrir);
 // aqui só mostramos, com um atalho para cada missão. Recarrega a cada ação da pessoa e ao voltar à aba.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, Check, ChevronDown, Flame, Heart, MessageCircle, PenLine, Send, Sparkles, Trophy, UserPlus, ImagePlus } from 'lucide-react';
+import { Camera, Check, ChevronDown, Flame, Heart, MessageCircle, PenLine, Send, Sparkles, Trophy, UserPlus, ImagePlus, Users } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { aoAcaoMissao, minhasMissoes, type ItemMissao, type Missoes } from '../../lib/missoes';
 import { notify } from '../common/Feedback';
@@ -11,8 +11,10 @@ import { PEDIDO_EDITAR_PERFIL } from './AvisoSeloFoto';
 const CHAVE_RECOLHIDO = 'vybe.missoes.recolhido';
 const hojeLocal = () => new Date().toLocaleDateString('sv', { timeZone: 'America/Sao_Paulo' });
 
-type Acao = 'perfil' | 'publicar' | 'descobrir' | 'convidar' | 'feed';
+type Acao = 'perfil' | 'publicar' | 'descobrir' | 'convidar' | 'feed' | 'comunidades';
 const TEXTOS: Record<string, { titulo: (i: ItemMissao) => string; icone: React.ReactNode; acao: Acao; botao: string }> = {
+  'b:conversa': { titulo: () => 'Puxe conversa com alguém que combina com você', icone: <MessageCircle className="w-4 h-4" />, acao: 'descobrir', botao: 'Encontrar' },
+  'b:comunidade': { titulo: () => 'Entre em uma comunidade da sua região ou do seu estilo', icone: <Users className="w-4 h-4" />, acao: 'comunidades', botao: 'Ver comunidades' },
   'b:foto': { titulo: () => 'Coloque uma foto no perfil', icone: <Camera className="w-4 h-4" />, acao: 'perfil', botao: 'Colocar foto' },
   'b:bio': { titulo: () => 'Conte um pouco sobre você na bio', icone: <PenLine className="w-4 h-4" />, acao: 'perfil', botao: 'Escrever' },
   'b:publicar': { titulo: () => 'Faça sua primeira publicação com foto', icone: <ImagePlus className="w-4 h-4" />, acao: 'publicar', botao: 'Publicar' },
@@ -71,6 +73,7 @@ export const MissoesCard: React.FC<{ onPublicar: () => void; onVerFeed: () => vo
     else if (acao === 'feed') onVerFeed();
     else if (acao === 'descobrir') setActiveTab('discover');
     else if (acao === 'convidar') setActiveTab('invite');
+    else if (acao === 'comunidades') setActiveTab('communities');
     else {
       try { sessionStorage.setItem(PEDIDO_EDITAR_PERFIL, '1'); } catch { /* sem armazenamento */ }
       setActiveTab('profile');

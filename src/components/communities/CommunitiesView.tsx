@@ -6,9 +6,10 @@ import { useEstadoSalvo } from '../../lib/estadoSalvo';
 import { ACCESS_INFO, COMMUNITY_CATEGORIES } from '../../lib/comunidades';
 import { CommunityPage } from './CommunityPage';
 import { CommunityFormModal } from './CommunityFormModal';
+import { ordenarPorRegiao } from '../../lib/regiao';
 
 export const CommunitiesView: React.FC = () => {
-  const { communities, toggleJoinCommunity, selectedCommunityId, setSelectedCommunityId, refreshCommunities } = useApp();
+  const { communities, toggleJoinCommunity, selectedCommunityId, setSelectedCommunityId, refreshCommunities, currentUser } = useApp();
   // a comunidade aberta vem do endereço (/comunidades/<id>); categoria e filtro sobrevivem ao F5
   const selectedCommunity = communities.find(c => c.id === selectedCommunityId) ?? null;
   const [activeCategory, setActiveCategory] = useEstadoSalvo<string>('comunidades.categoria', 'all');
@@ -24,6 +25,8 @@ export const CommunitiesView: React.FC = () => {
   const filtered = communities.filter(c =>
     (activeCategory === 'all' || (activeCategory === 'mine' ? c.isJoined : c.category === activeCategory))
     && (!q || c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q)));
+  // as da cidade e do estado da pessoa aparecem primeiro, com a etiqueta "Na sua cidade" / "No seu estado"
+  const ordenadas = ordenarPorRegiao(filtered, currentUser?.city ?? '', currentUser?.state ?? '');
 
   const botaoEntrar = (comm: Community) => {
     if (comm.isJoined) return { label: comm.myRole === 'admin' ? 'Administrador' : comm.myRole === 'moderator' ? 'Moderador' : 'Membro ✓', ativo: true };
@@ -90,7 +93,7 @@ export const CommunitiesView: React.FC = () => {
       )}
 
       <div className="grid md:grid-cols-2 gap-6">
-        {filtered.map(comm => {
+        {ordenadas.map(comm => {
           const b = botaoEntrar(comm);
           return (
             <div
@@ -112,6 +115,11 @@ export const CommunitiesView: React.FC = () => {
                   </div>
                 </div>
                 <div className="px-5 pt-4">
+                  {comm.perto && (
+                    <span className="inline-flex items-center mb-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                      {comm.perto === 'cidade' ? 'Na sua cidade' : 'No seu estado'}
+                    </span>
+                  )}
                   <h3 className="text-base font-bold text-white mb-1">{comm.name}</h3>
                   <p className="text-xs text-zinc-300 leading-relaxed line-clamp-3">{comm.description}</p>
                 </div>
