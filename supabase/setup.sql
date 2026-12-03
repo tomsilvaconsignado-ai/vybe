@@ -6502,3 +6502,413 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
   RAISE NOTICE 'Agendamento do aviso de mensagens não criado: %', SQLERRM;
 END $$;
+
+-- =====================================================================
+-- 30. Repost, publicação no story, marcação e reações/comentários no story
+-- =====================================================================
+-- Repost = publicação nova que aponta para a original (repost_of), sem mídia própria; curtidas e
+-- comentários continuam na original. Só publicações públicas, fora de comunidade, aprovadas e com o
+-- repost liberado pelo autor (na publicação e no perfil). Se o autor desligar, tornar "só conexões"
+-- ou apagar, os reposts e stories que levavam a publicação somem.
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS allow_reposts BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS allow_reposts BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS repost_of UUID REFERENCES public.posts(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_posts_repost ON public.posts(user_id, repost_of) WHERE repost_of IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_posts_repost_of ON public.posts(repost_of) WHERE repost_of IS NOT NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'posts_repost_shape') THEN
+    ALTER TABLE public.posts ADD CONSTRAINT posts_repost_shape
+      CHECK (repost_of IS NULL OR (media_urls = '{}' AND community_id IS NULL AND repost_of <> id));
+  END IF;
+END $$;
+
+-- Pode levar a publicação para o próprio perfil (repost) ou para o story (p_own: a própria também vale)
+CREATE OR REPLACE FUNCTION public.can_share_post(p_post UUID, p_own BOOLEAN DEFAULT false)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT auth.uid() IS NOT NULL AND EXISTS (
+    SELECT 1 FROM public.posts p JOIN public.profiles a ON a.id = p.user_id
+    WHERE p.id = p_post
+      AND p.repost_of IS NULL
+      AND p.community_id IS NULL
+      AND p.visibility = 'public'
+      AND p.moderation_status = 'approved'
+      AND a.status NOT IN ('suspended', 'blocked')
+      -- a própria publicação: só no story (p_own), mesmo com repost desligado para os outros
+      AND CASE WHEN p.user_id = (SELECT auth.uid()) THEN p_own ELSE p.allow_reposts AND a.allow_reposts END
+      AND NOT public.is_blocked_between(p.user_id, (SELECT auth.uid()))
+  );
+$$;
+REVOKE EXECUTE ON FUNCTION public.can_share_post(UUID, BOOLEAN) FROM anon;
+
+DROP POLICY IF EXISTS "posts_insert" ON public.posts;
+CREATE POLICY "posts_insert" ON public.posts FOR INSERT TO authenticated
+  WITH CHECK (
+    user_id = (SELECT auth.uid())
+    AND public.can_interact()
+    AND coalesce((SELECT (restrictions ->> 'cannotPost')::boolean FROM public.profiles WHERE id = (SELECT auth.uid())), false) = false
+    AND (community_id IS NULL OR public.community_role(community_id) IS NOT NULL)
+    AND (repost_of IS NULL OR public.can_share_post(repost_of))
+  );
+
+-- O repost não pode ser "trocado" depois de publicado
+CREATE OR REPLACE FUNCTION public.posts_repost_fixo() RETURNS TRIGGER
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.repost_of IS DISTINCT FROM OLD.repost_of THEN
+    RAISE EXCEPTION 'O repost não pode ser alterado.';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS posts_repost_fixo ON public.posts;
+CREATE TRIGGER posts_repost_fixo BEFORE UPDATE OF repost_of ON public.posts
+  FOR EACH ROW EXECUTE FUNCTION public.posts_repost_fixo();
+
+-- Stories que levam uma publicação: a mídia vem da publicação (o cliente não escolhe)
+ALTER TABLE public.stories ADD COLUMN IF NOT EXISTS post_id UUID REFERENCES public.posts(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_stories_post ON public.stories(post_id) WHERE post_id IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION public.stories_da_publicacao() RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  p public.posts;
+BEGIN
+  IF NEW.post_id IS NULL THEN RETURN NEW; END IF;
+  SELECT * INTO p FROM public.posts WHERE id = NEW.post_id;
+  NEW.media_url := coalesce(p.media_urls[1], '');
+  NEW.media_type := CASE WHEN p.media_type = 'video' AND coalesce(array_length(p.media_urls, 1), 0) > 0 THEN 'video' ELSE 'image' END;
+  RETURN NEW;
+END;
+$$;
+-- (nome começa com "c" para rodar antes de enforce_media_urls: gatilhos BEFORE vão em ordem alfabética)
+DROP TRIGGER IF EXISTS stories_da_publicacao ON public.stories;
+DROP TRIGGER IF EXISTS copiar_midia_da_publicacao ON public.stories;
+CREATE TRIGGER copiar_midia_da_publicacao BEFORE INSERT ON public.stories
+  FOR EACH ROW EXECUTE FUNCTION public.stories_da_publicacao();
+
+DROP POLICY IF EXISTS "stories_insert" ON public.stories;
+CREATE POLICY "stories_insert" ON public.stories FOR INSERT TO authenticated
+  WITH CHECK (
+    user_id = (SELECT auth.uid())
+    AND expires_at <= now() + INTERVAL '25 hours'
+    AND public.can_interact()
+    AND coalesce((SELECT (restrictions ->> 'cannotPost')::boolean FROM public.profiles WHERE id = (SELECT auth.uid())), false) = false
+    AND (post_id IS NULL OR public.can_share_post(post_id, true))
+  );
+
+-- Checagem de mídia: story com publicação usa a mídia da própria publicação
+CREATE OR REPLACE FUNCTION public.enforce_media_urls()
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE u TEXT;
+BEGIN
+  IF current_user <> 'authenticated' THEN RETURN NEW; END IF;
+  IF TG_TABLE_NAME = 'posts' THEN
+    IF TG_OP = 'INSERT' OR NEW.media_urls IS DISTINCT FROM OLD.media_urls THEN
+      FOREACH u IN ARRAY NEW.media_urls LOOP
+        IF NOT public.is_app_media_url(u) THEN RAISE EXCEPTION 'Envie as fotos pelo app; links externos não são aceitos.'; END IF;
+      END LOOP;
+    END IF;
+  ELSIF TG_TABLE_NAME = 'messages' THEN
+    IF NOT (public.is_app_media_url(NEW.media_url)
+            OR public.is_chat_media_path(NEW.media_url, NEW.conversation_id, NEW.sender_id)) THEN
+      RAISE EXCEPTION 'Mídia inválida.';
+    END IF;
+  ELSIF TG_TABLE_NAME = 'stories' THEN
+    -- story que leva uma publicação: a mídia já veio da publicação (copiar_midia_da_publicacao)
+    IF NEW.post_id IS NULL AND NOT public.is_app_media_url(NEW.media_url) THEN RAISE EXCEPTION 'Mídia inválida.'; END IF;
+  ELSIF TG_TABLE_NAME = 'album_items' THEN
+    IF TG_OP = 'INSERT' OR NEW.url IS DISTINCT FROM OLD.url THEN
+      IF NOT public.is_app_media_url(NEW.url) THEN RAISE EXCEPTION 'Mídia inválida.'; END IF;
+    END IF;
+  ELSIF TG_TABLE_NAME = 'albums' THEN
+    IF TG_OP = 'INSERT' OR NEW.cover_url IS DISTINCT FROM OLD.cover_url THEN
+      IF NOT public.is_app_media_url(NEW.cover_url) THEN RAISE EXCEPTION 'Capa inválida.'; END IF;
+    END IF;
+  ELSIF TG_TABLE_NAME = 'joint_partners' THEN
+    IF TG_OP = 'INSERT' OR NEW.avatar_url IS DISTINCT FROM OLD.avatar_url THEN
+      IF NOT public.is_app_media_url(NEW.avatar_url) THEN RAISE EXCEPTION 'Foto inválida.'; END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+-- Autor fechou a publicação (repost desligado, só conexões, removida): reposts e stories dela somem
+CREATE OR REPLACE FUNCTION public.posts_fechar_compartilhamentos() RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF NOT NEW.allow_reposts OR NEW.visibility <> 'public' OR NEW.moderation_status <> 'approved' THEN
+    DELETE FROM public.posts WHERE repost_of = NEW.id;
+    DELETE FROM public.stories WHERE post_id = NEW.id AND user_id <> NEW.user_id;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS posts_fechar_compartilhamentos ON public.posts;
+CREATE TRIGGER posts_fechar_compartilhamentos AFTER UPDATE OF allow_reposts, visibility, moderation_status ON public.posts
+  FOR EACH ROW WHEN (OLD.allow_reposts IS DISTINCT FROM NEW.allow_reposts OR OLD.visibility IS DISTINCT FROM NEW.visibility
+                     OR OLD.moderation_status IS DISTINCT FROM NEW.moderation_status)
+  EXECUTE FUNCTION public.posts_fechar_compartilhamentos();
+
+CREATE OR REPLACE FUNCTION public.perfil_fechar_compartilhamentos() RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF NOT NEW.allow_reposts THEN
+    DELETE FROM public.posts r USING public.posts o WHERE r.repost_of = o.id AND o.user_id = NEW.id;
+    DELETE FROM public.stories s USING public.posts o WHERE s.post_id = o.id AND o.user_id = NEW.id AND s.user_id <> NEW.id;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS perfil_fechar_compartilhamentos ON public.profiles;
+CREATE TRIGGER perfil_fechar_compartilhamentos AFTER UPDATE OF allow_reposts ON public.profiles
+  FOR EACH ROW WHEN (OLD.allow_reposts AND NOT NEW.allow_reposts)
+  EXECUTE FUNCTION public.perfil_fechar_compartilhamentos();
+
+-- Bloqueio desfaz reposts e stories entre as duas pessoas
+CREATE OR REPLACE FUNCTION public.bloqueio_desfaz_compartilhamentos() RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  DELETE FROM public.posts r USING public.posts o
+   WHERE r.repost_of = o.id AND ((r.user_id = NEW.blocker_id AND o.user_id = NEW.blocked_id) OR (r.user_id = NEW.blocked_id AND o.user_id = NEW.blocker_id));
+  DELETE FROM public.stories s USING public.posts o
+   WHERE s.post_id = o.id AND ((s.user_id = NEW.blocker_id AND o.user_id = NEW.blocked_id) OR (s.user_id = NEW.blocked_id AND o.user_id = NEW.blocker_id));
+  DELETE FROM public.story_tags t USING public.stories s
+   WHERE t.story_id = s.id AND ((s.user_id = NEW.blocker_id AND t.user_id = NEW.blocked_id) OR (s.user_id = NEW.blocked_id AND t.user_id = NEW.blocker_id));
+  RETURN NULL;
+END;
+$$;
+
+-- Marcação no story: quem aparece com @usuario na legenda (até 10) e consegue ver o story
+CREATE TABLE IF NOT EXISTS public.story_tags (
+  story_id UUID NOT NULL REFERENCES public.stories(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (story_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_story_tags_user ON public.story_tags(user_id);
+
+-- Reação ao story (uma por pessoa, pode trocar) e comentários (visíveis a quem vê o story)
+CREATE TABLE IF NOT EXISTS public.story_reactions (
+  story_id UUID NOT NULL REFERENCES public.stories(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  emoji VARCHAR(8) NOT NULL CHECK (emoji IN ('❤️', '🔥', '😍', '😂', '😮', '👏')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (story_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS public.story_comments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  story_id UUID NOT NULL REFERENCES public.stories(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  content TEXT NOT NULL CHECK (length(trim(content)) BETWEEN 1 AND 300),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_story_comments_story ON public.story_comments(story_id, created_at);
+
+ALTER TABLE public.story_tags ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.story_reactions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.story_comments ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.story_tags, public.story_reactions, public.story_comments FROM anon, authenticated;
+GRANT SELECT, DELETE ON public.story_tags TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.story_reactions TO authenticated;
+GRANT SELECT, INSERT, DELETE ON public.story_comments TO authenticated;
+
+-- (a política de stories já esconde o que expirou, o que é só de conexões e quem está bloqueado)
+DROP POLICY IF EXISTS "story_tags_select" ON public.story_tags;
+CREATE POLICY "story_tags_select" ON public.story_tags FOR SELECT TO authenticated
+  USING (EXISTS (SELECT 1 FROM public.stories s WHERE s.id = story_id) AND NOT public.is_blocked_between(user_id, (SELECT auth.uid())));
+DROP POLICY IF EXISTS "story_tags_delete" ON public.story_tags;
+CREATE POLICY "story_tags_delete" ON public.story_tags FOR DELETE TO authenticated
+  USING (user_id = (SELECT auth.uid()) OR EXISTS (SELECT 1 FROM public.stories s WHERE s.id = story_id AND s.user_id = (SELECT auth.uid())));
+
+DROP POLICY IF EXISTS "story_reactions_select" ON public.story_reactions;
+CREATE POLICY "story_reactions_select" ON public.story_reactions FOR SELECT TO authenticated
+  USING (user_id = (SELECT auth.uid()) OR EXISTS (SELECT 1 FROM public.stories s WHERE s.id = story_id AND s.user_id = (SELECT auth.uid())));
+DROP POLICY IF EXISTS "story_reactions_insert" ON public.story_reactions;
+CREATE POLICY "story_reactions_insert" ON public.story_reactions FOR INSERT TO authenticated
+  WITH CHECK (user_id = (SELECT auth.uid()) AND public.can_interact()
+    AND EXISTS (SELECT 1 FROM public.stories s WHERE s.id = story_id AND s.user_id <> (SELECT auth.uid()) AND s.expires_at > now()));
+DROP POLICY IF EXISTS "story_reactions_update" ON public.story_reactions;
+CREATE POLICY "story_reactions_update" ON public.story_reactions FOR UPDATE TO authenticated
+  USING (user_id = (SELECT auth.uid()))
+  WITH CHECK (user_id = (SELECT auth.uid()) AND EXISTS (SELECT 1 FROM public.stories s WHERE s.id = story_id AND s.expires_at > now()));
+DROP POLICY IF EXISTS "story_reactions_delete" ON public.story_reactions;
+CREATE POLICY "story_reactions_delete" ON public.story_reactions FOR DELETE TO authenticated
+  USING (user_id = (SELECT auth.uid()));
+
+DROP POLICY IF EXISTS "story_comments_select" ON public.story_comments;
+CREATE POLICY "story_comments_select" ON public.story_comments FOR SELECT TO authenticated
+  USING (EXISTS (SELECT 1 FROM public.stories s WHERE s.id = story_id)
+    AND (user_id = (SELECT auth.uid()) OR public.is_staff() OR NOT public.is_blocked_between(user_id, (SELECT auth.uid()))));
+DROP POLICY IF EXISTS "story_comments_insert" ON public.story_comments;
+CREATE POLICY "story_comments_insert" ON public.story_comments FOR INSERT TO authenticated
+  WITH CHECK (user_id = (SELECT auth.uid()) AND public.can_interact()
+    AND coalesce((SELECT (restrictions ->> 'cannotPost')::boolean FROM public.profiles WHERE id = (SELECT auth.uid())), false) = false
+    AND EXISTS (SELECT 1 FROM public.stories s WHERE s.id = story_id AND s.expires_at > now()));
+DROP POLICY IF EXISTS "story_comments_delete" ON public.story_comments;
+CREATE POLICY "story_comments_delete" ON public.story_comments FOR DELETE TO authenticated
+  USING (user_id = (SELECT auth.uid()) OR public.is_staff() OR EXISTS (SELECT 1 FROM public.stories s WHERE s.id = story_id AND s.user_id = (SELECT auth.uid())));
+
+-- Marca quem foi citado na legenda e avisa
+CREATE OR REPLACE FUNCTION public.stories_marcar() RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  alvo RECORD;
+  nome TEXT;
+BEGIN
+  IF NEW.caption IS NULL OR position('@' IN NEW.caption) = 0 THEN RETURN NULL; END IF;
+  SELECT display_name INTO nome FROM public.profiles WHERE id = NEW.user_id;
+  FOR alvo IN
+    SELECT DISTINCT p.id FROM public.profiles p
+     WHERE p.username IN (SELECT lower(m[1]) FROM regexp_matches(NEW.caption, '@([A-Za-z0-9_]{3,50})', 'g') AS m LIMIT 10)
+       AND p.id <> NEW.user_id
+       AND p.status NOT IN ('suspended', 'blocked')
+       AND NOT public.is_blocked_between(p.id, NEW.user_id)
+       AND (NEW.audience = 'all' OR public.are_connected(p.id, NEW.user_id))
+  LOOP
+    INSERT INTO public.story_tags (story_id, user_id) VALUES (NEW.id, alvo.id) ON CONFLICT DO NOTHING;
+    INSERT INTO public.notifications (user_id, actor_id, type, title, message, reference_id, dedupe_key)
+    VALUES (alvo.id, NEW.user_id, 'story_tag', 'Você foi marcado em um story',
+            coalesce(nome, 'Alguém') || ' marcou você em um story.', NEW.id::text, 'story_tag:' || NEW.id || ':' || alvo.id)
+    ON CONFLICT DO NOTHING;
+  END LOOP;
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS stories_marcar ON public.stories;
+CREATE TRIGGER stories_marcar AFTER INSERT ON public.stories
+  FOR EACH ROW EXECUTE FUNCTION public.stories_marcar();
+
+-- Avisos: repost, publicação levada ao story, reação e comentário no story
+CREATE OR REPLACE FUNCTION public.notify_compartilhamentos() RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  dono UUID;
+  nome TEXT;
+BEGIN
+  IF TG_TABLE_NAME = 'posts' THEN
+    IF NEW.repost_of IS NULL THEN RETURN NULL; END IF;
+    SELECT user_id INTO dono FROM public.posts WHERE id = NEW.repost_of;
+    SELECT display_name INTO nome FROM public.profiles WHERE id = NEW.user_id;
+    IF dono IS NOT NULL AND dono <> NEW.user_id THEN
+      INSERT INTO public.notifications (user_id, actor_id, type, title, message, reference_id, dedupe_key)
+      VALUES (dono, NEW.user_id, 'repost', 'Repostaram sua publicação', coalesce(nome, 'Alguém') || ' repostou sua publicação.',
+              NEW.repost_of::text, 'repost:' || NEW.id)
+      ON CONFLICT DO NOTHING;
+    END IF;
+  ELSIF TG_TABLE_NAME = 'stories' THEN
+    IF NEW.post_id IS NULL THEN RETURN NULL; END IF;
+    SELECT user_id INTO dono FROM public.posts WHERE id = NEW.post_id;
+    SELECT display_name INTO nome FROM public.profiles WHERE id = NEW.user_id;
+    IF dono IS NOT NULL AND dono <> NEW.user_id THEN
+      INSERT INTO public.notifications (user_id, actor_id, type, title, message, reference_id, dedupe_key)
+      VALUES (dono, NEW.user_id, 'story_share', 'Sua publicação foi para um story', coalesce(nome, 'Alguém') || ' colocou sua publicação no story.',
+              NEW.id::text, 'story_share:' || NEW.id)
+      ON CONFLICT DO NOTHING;
+    END IF;
+  ELSIF TG_TABLE_NAME = 'story_reactions' THEN
+    SELECT user_id INTO dono FROM public.stories WHERE id = NEW.story_id;
+    SELECT display_name INTO nome FROM public.profiles WHERE id = NEW.user_id;
+    INSERT INTO public.notifications (user_id, actor_id, type, title, message, reference_id, dedupe_key)
+    VALUES (dono, NEW.user_id, 'story_reaction', 'Reagiram ao seu story', coalesce(nome, 'Alguém') || ' reagiu ' || NEW.emoji || ' ao seu story.',
+            NEW.story_id::text, 'story_reaction:' || NEW.story_id || ':' || NEW.user_id)
+    ON CONFLICT DO NOTHING;
+  ELSIF TG_TABLE_NAME = 'story_comments' THEN
+    SELECT user_id INTO dono FROM public.stories WHERE id = NEW.story_id;
+    SELECT display_name INTO nome FROM public.profiles WHERE id = NEW.user_id;
+    IF dono <> NEW.user_id THEN
+      INSERT INTO public.notifications (user_id, actor_id, type, title, message, reference_id, dedupe_key)
+      VALUES (dono, NEW.user_id, 'story_comment', 'Comentaram no seu story', coalesce(nome, 'Alguém') || ' comentou no seu story.',
+              NEW.story_id::text, 'story_comment:' || NEW.id)
+      ON CONFLICT DO NOTHING;
+    END IF;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS notify_repost ON public.posts;
+CREATE TRIGGER notify_repost AFTER INSERT ON public.posts
+  FOR EACH ROW WHEN (NEW.repost_of IS NOT NULL) EXECUTE FUNCTION public.notify_compartilhamentos();
+DROP TRIGGER IF EXISTS notify_story_share ON public.stories;
+CREATE TRIGGER notify_story_share AFTER INSERT ON public.stories
+  FOR EACH ROW WHEN (NEW.post_id IS NOT NULL) EXECUTE FUNCTION public.notify_compartilhamentos();
+DROP TRIGGER IF EXISTS notify_story_reaction ON public.story_reactions;
+CREATE TRIGGER notify_story_reaction AFTER INSERT ON public.story_reactions
+  FOR EACH ROW EXECUTE FUNCTION public.notify_compartilhamentos();
+DROP TRIGGER IF EXISTS notify_story_comment ON public.story_comments;
+CREATE TRIGGER notify_story_comment AFTER INSERT ON public.story_comments
+  FOR EACH ROW EXECUTE FUNCTION public.notify_compartilhamentos();
+
+-- Categoria, destino e texto do push dos avisos novos
+CREATE OR REPLACE FUNCTION public.notification_category(p_type TEXT)
+RETURNS TEXT LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE
+    WHEN p_type = 'follow' THEN 'follows'
+    WHEN p_type IN ('like', 'comment_like', 'repost', 'story_share', 'story_reaction') THEN 'likes'
+    WHEN p_type IN ('comment', 'event_comment', 'story_comment') THEN 'comments'
+    WHEN p_type = 'comment_reply' THEN 'replies'
+    WHEN p_type IN ('mention', 'story_tag') THEN 'mentions'
+    WHEN p_type IN ('message', 'message_request', 'message_reaction') THEN 'messages'
+    WHEN p_type IN ('connection_request', 'connection_accepted') THEN 'connections'
+    WHEN p_type LIKE 'group\_%' OR p_type LIKE 'community\_%' THEN 'groups'
+    WHEN p_type LIKE 'event\_%' THEN 'events'
+    WHEN p_type IN ('vault_access_request', 'vault_access_granted') THEN 'vault'
+    WHEN p_type = 'admin_broadcast' THEN 'announcements'
+    WHEN p_type IN ('system_safety', 'security_alert') THEN 'essential'
+    ELSE 'other'
+  END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.notification_link(p_type TEXT, p_ref TEXT, p_actor UUID)
+RETURNS TEXT LANGUAGE sql IMMUTABLE SET search_path = public, extensions, pg_temp AS $$
+  SELECT CASE
+    WHEN p_type LIKE 'growth\_%' THEN '/convide'
+    WHEN p_ref IS NULL OR p_ref = '' THEN '/notificacoes'
+    WHEN p_type IN ('like', 'comment', 'comment_reply', 'mention', 'comment_like', 'repost') THEN '/publicacao/' || split_part(p_ref, '#', 1)
+      || CASE WHEN position('#' IN p_ref) > 0 THEN '?comentario=' || split_part(p_ref, '#', 2) ELSE '' END
+    WHEN p_type IN ('story_tag', 'story_share', 'story_reaction', 'story_comment') THEN '/?story=' || p_ref
+    WHEN p_type IN ('follow', 'connection_request', 'connection_accepted') THEN '/perfil/' || p_ref
+    WHEN p_type IN ('message', 'message_request', 'message_reaction') THEN '/mensagens/' || p_ref
+    WHEN p_type LIKE 'event\_%' THEN '/eventos/' || p_ref
+    WHEN p_type LIKE 'group\_%' OR p_type LIKE 'community\_%' THEN '/comunidades/' || p_ref
+    WHEN p_type = 'vault_access_request' THEN '/perfil'
+    WHEN p_type = 'vault_access_granted' AND p_actor IS NOT NULL THEN '/perfil/' || p_actor
+    WHEN p_type = 'profile_photo_reminder' THEN '/perfil'
+    ELSE '/notificacoes'
+  END;
+$$;
+DROP TRIGGER IF EXISTS bloqueio_desfaz_compartilhamentos ON public.user_blocks;
+CREATE TRIGGER bloqueio_desfaz_compartilhamentos AFTER INSERT ON public.user_blocks
+  FOR EACH ROW EXECUTE FUNCTION public.bloqueio_desfaz_compartilhamentos();
+
+CREATE OR REPLACE FUNCTION public.push_text(p_type TEXT, p_actor UUID, p_user UUID, p_title TEXT, p_message TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  nomes BOOLEAN := coalesce((SELECT show_names FROM public.notification_preferences WHERE user_id = p_user), false);
+  quem TEXT := CASE WHEN nomes AND p_actor IS NOT NULL THEN (SELECT display_name FROM public.profiles WHERE id = p_actor) END;
+BEGIN
+  RETURN CASE
+    WHEN p_type = 'follow' THEN jsonb_build_object('t', 'Novo seguidor!', 'b', coalesce(quem || ' começou a seguir você no Vybelog.', 'Você tem um novo seguidor no Vybelog.'))
+    WHEN p_type = 'like' THEN jsonb_build_object('t', 'Nova curtida!', 'b', coalesce(quem || ' curtiu sua publicação.', 'Alguém curtiu sua publicação.'))
+    WHEN p_type IN ('comment', 'event_comment') THEN jsonb_build_object('t', 'Nova interação!', 'b', coalesce(quem || ' comentou na sua publicação.', 'Há um novo comentário para você.'))
+    WHEN p_type = 'comment_reply' THEN jsonb_build_object('t', 'Nova resposta!', 'b', coalesce(quem || ' respondeu ao seu comentário.', 'Responderam ao seu comentário.'))
+    WHEN p_type = 'mention' THEN jsonb_build_object('t', 'Você foi mencionado!', 'b', coalesce(quem || ' mencionou você.', 'Mencionaram você em uma publicação.'))
+    WHEN p_type = 'message' THEN jsonb_build_object('t', 'Nova mensagem!', 'b', coalesce('Você recebeu uma nova mensagem de ' || quem || '.', 'Você recebeu uma nova mensagem.'))
+    WHEN p_type = 'message_request' THEN jsonb_build_object('t', 'Novo pedido de mensagem', 'b', 'Alguém quer conversar com você.')
+    WHEN p_type = 'message_reaction' THEN jsonb_build_object('t', 'Nova reação!', 'b', coalesce(quem || ' reagiu à sua mensagem.', 'Alguém reagiu à sua mensagem.'))
+    WHEN p_type = 'connection_request' THEN jsonb_build_object('t', 'Pedido de conexão', 'b', coalesce(quem || ' quer se conectar com você.', 'Você recebeu um pedido de conexão.'))
+    WHEN p_type = 'connection_accepted' THEN jsonb_build_object('t', 'Conexão aceita!', 'b', coalesce(quem || ' aceitou sua conexão.', 'Um pedido de conexão foi aceito.'))
+    WHEN p_type LIKE 'vault\_%' THEN jsonb_build_object('t', 'Cofre privado', 'b', 'Há uma novidade no seu cofre privado.')
+    WHEN p_type LIKE 'event\_%' THEN jsonb_build_object('t', 'Eventos', 'b', 'Há uma novidade em um evento.')
+    WHEN p_type LIKE 'group\_%' OR p_type LIKE 'community\_%' THEN jsonb_build_object('t', 'Comunidades', 'b', 'Há uma novidade em uma comunidade.')
+    WHEN p_type = 'admin_broadcast' THEN jsonb_build_object('t', left(p_title, 80), 'b', left(p_message, 160))
+    WHEN p_type LIKE 'growth\_%' THEN jsonb_build_object('t', left(p_title, 80), 'b', left(p_message, 160))
+    WHEN p_type = 'repost' THEN jsonb_build_object('t', 'Novo repost!', 'b', coalesce(quem || ' repostou sua publicação.', 'Repostaram sua publicação.'))
+    WHEN p_type = 'story_share' THEN jsonb_build_object('t', 'Sua publicação no story!', 'b', coalesce(quem || ' colocou sua publicação no story.', 'Colocaram sua publicação em um story.'))
+    WHEN p_type = 'story_tag' THEN jsonb_build_object('t', 'Você foi marcado!', 'b', coalesce(quem || ' marcou você em um story.', 'Marcaram você em um story.'))
+    WHEN p_type = 'story_reaction' THEN jsonb_build_object('t', 'Reação no seu story!', 'b', coalesce(quem || ' reagiu ao seu story.', 'Alguém reagiu ao seu story.'))
+    WHEN p_type = 'story_comment' THEN jsonb_build_object('t', 'Comentário no seu story!', 'b', coalesce(quem || ' comentou no seu story.', 'Comentaram no seu story.'))
+    ELSE jsonb_build_object('t', 'Vybelog', 'b', 'Você tem uma nova notificação.')
+  END;
+END;
+$$;

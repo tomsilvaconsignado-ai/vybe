@@ -20,7 +20,9 @@ import {
   CalendarHeart,
   Gift,
   Flame,
-  Dices
+  Dices,
+  Repeat2,
+  CircleDashed
 } from 'lucide-react';
 
 export const NotificationsView: React.FC = () => {
@@ -62,6 +64,14 @@ export const NotificationsView: React.FC = () => {
         return <AtSign className="w-4 h-4 text-sky-400" />;
       case 'comment_reply':
         return <Reply className="w-4 h-4 text-sky-400" />;
+      case 'repost':
+        return <Repeat2 className="w-4 h-4 text-emerald-400" />;
+      case 'story_share':
+      case 'story_reaction':
+      case 'story_comment':
+        return <CircleDashed className="w-4 h-4 text-fuchsia-400" />;
+      case 'story_tag':
+        return <AtSign className="w-4 h-4 text-fuchsia-400" />;
       case 'group_join_request':
       case 'group_request_approved':
       case 'group_invite':

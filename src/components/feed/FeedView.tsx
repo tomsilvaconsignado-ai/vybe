@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { StoriesBar } from './StoriesBar';
 import { PostCard } from './PostCard';
+import { chaveDoPost } from '../../lib/repost';
 import { ConviteCard } from '../growth/ConviteCard';
 import { CreatePostModal } from './CreatePostModal';
 import { AdSlot } from '../ads/AdSlot';
@@ -135,7 +136,7 @@ export const FeedView: React.FC = () => {
 
       <div id="feed-publicacoes" className="sm:space-y-5 scroll-mt-28" role="feed" aria-busy={feedLoadingMore} aria-label="Publicações">
         {filteredPosts.map((post, index) => (
-          <React.Fragment key={post.id}>
+          <React.Fragment key={chaveDoPost(post)}>
             <PostCard post={post} priority={index === 0} position={index + 1} total={filteredPosts.length} />
             {index === 2 && <ConviteCard />}
             {/* Patrocinado a cada 5 publicações */}

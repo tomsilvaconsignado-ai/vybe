@@ -1,7 +1,7 @@
 // Testes das rotas (node --test via tsx): npm test
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ESTADO_INICIAL, caminhoDoEstado, destinoCompartilhado, estadoDoCaminho, linkDoPerfil } from './rotas';
+import { ESTADO_INICIAL, caminhoDoEstado, destinoCompartilhado, estadoDoCaminho, linkDoPerfil, storyDoEndereco } from './rotas';
 
 const id = '3f2b9c1e-8a4d-4b6f-9c2e-1d5a7b8c9e0f';
 
@@ -61,4 +61,12 @@ test('o destino compartilhado recusa endereços de fora do site', () => {
   assert.equal(destinoCompartilhado('?ir=//golpe.com'), null);
   assert.equal(destinoCompartilhado('?ir=/perfil/<script>'), null);
   assert.equal(destinoCompartilhado(''), null);
+});
+
+test('aviso de story abre o feed com o story pedido', () => {
+  const id = '2b1c5f0e-1d2a-4c3b-9e8f-0a1b2c3d4e5f';
+  assert.equal(storyDoEndereco('?story=' + id), id);
+  assert.equal(estadoDoCaminho('/', '?story=' + id).aba, 'feed');
+  assert.equal(storyDoEndereco('?story=nao-e-id'), null);
+  assert.equal(storyDoEndereco(''), null);
 });

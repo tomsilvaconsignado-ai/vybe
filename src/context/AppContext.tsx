@@ -24,7 +24,7 @@ import { GUEST_USER, AdminRole, fetchOwnProfile, fetchAdminRole, saveOwnProfile,
 import { calculateCompatibility, CompatibilityBreakdown } from '../utils/compatibility';
 import { fetchCompatibilityMap } from '../lib/compatibility';
 import { touchPresence, fetchOnlineUsers } from '../lib/presence';
-import { caminhoDoEstado, estadoDoCaminho } from '../lib/rotas';
+import { caminhoDoEstado, estadoDoCaminho, storyDoEndereco } from '../lib/rotas';
 import { iniciarRolagem, lembrarRolagem, restaurarRolagem } from '../lib/rolagem';
 import { getDevicePosition, locationPermissionGranted, saveMyLocation, clearMyLocation, fetchMyLocationStatus, fetchProfileDistances } from '../lib/geo';
 import {
@@ -39,6 +39,9 @@ import {
   fetchPost,
   insertPost,
   removePost,
+  repostar,
+  publicacaoNoStory,
+  definirRepostDaPublicacao,
   setLike,
   setSave,
   insertComment,
@@ -85,6 +88,7 @@ import { fetchEvents, fetchActiveAds, setEventRsvp } from '../lib/events';
 import type { EvidenceMessage } from '../lib/admin';
 import { notify } from '../components/common/Feedback';
 import { avisarAcaoMissao } from '../lib/missoes';
+import { chaveDoPost } from '../lib/repost';
 
 // Dados enviados ao Supabase Auth no cadastro; o gatilho handle_new_user cria o perfil a partir deles
 export interface SignUpMetadata {
@@ -181,6 +185,13 @@ interface AppContextType {
   votePoll: (postId: string, optionId: string) => void;
   createPost: (content: string, mediaUrls: string[], tags: string[], pollData?: { question: string; options: string[] }, mediaType?: 'image' | 'video') => Promise<void>;
   deletePost: (postId: string) => void;
+  /** reposta no meu perfil (comentário opcional); devolve erro em texto ou null */
+  repostPost: (post: Post, comment: string) => Promise<string | null>;
+  undoRepost: (repostId: string) => Promise<void>;
+  /** coloca a publicação no meu story */
+  sharePostToStory: (post: Post, caption: string, audience: 'all' | 'connections') => Promise<string | null>;
+  /** liga/desliga o repost de uma publicação minha */
+  setPostReposts: (postId: string, allow: boolean) => Promise<void>;
   /** próxima página do feed (rolagem infinita) */
   loadMorePosts: () => Promise<void>;
   /** filtro do feed (aplicado no servidor) */
@@ -222,6 +233,8 @@ interface AppContextType {
   // Stories, eventos e publicidade
   storyGroups: StoryGroup[];
   refreshStories: () => Promise<void>;
+  storyPedido: string | null;
+  setStoryPedido: (id: string | null) => void;
   events: VybeEvent[];
   refreshEvents: () => Promise<void>;
   rsvpEvent: (eventId: string, status: EventRsvpStatus | null) => Promise<void>;
@@ -343,6 +356,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [communities, setCommunities] = useState<Community[]>([]);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
+  // story pedido pelo endereço (/?story=<id>, avisos de marcação/reação/comentário)
+  const [storyPedido, setStoryPedido] = useState<string | null>(() => storyDoEndereco(window.location.search));
   const [events, setEvents] = useState<VybeEvent[]>([]);
   const [ads, setAds] = useState<Ad[]>([]);
 
@@ -767,6 +782,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setOpenPostId(e.postId);
     setSelectedEventId(e.eventoId);
     setSelectedCommunityId(e.comunidadeId);
+    setStoryPedido(storyDoEndereco(window.location.search));
     if (restaurar) restaurarRolagem(); else window.scrollTo(0, 0);
   };
 
@@ -1048,8 +1064,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const page = feedFilter === 'foryou' ? await fetchForYou(currentUser.id, posts.length) : await fetchFeed(currentUser.id, oldest, filtroDoFeed(feedFilter));
       setPosts(prev => {
-        const known = new Set(prev.map(p => p.id));
-        return [...prev, ...page.filter(p => !known.has(p.id))];
+        const known = new Set(prev.map(chaveDoPost));
+        return [...prev, ...page.filter(p => !known.has(chaveDoPost(p)))];
       });
       setFeedHasMore(page.length >= FEED_PAGE_SIZE);
     } finally {
@@ -1068,6 +1084,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const { [postId]: _removed, ...rest } = prev;
       return rest;
     });
+  };
+
+  // Repost aparece na hora no topo do feed (a original, com "você repostou" por cima)
+  const repostPost = async (post: Post, comment: string) => {
+    const { id, error } = await repostar(currentUser.id, post.id, comment);
+    if (error || !id) return error ?? 'Não foi possível repostar.';
+    const by = { id: currentUser.id, username: currentUser.username, displayName: currentUser.displayName, avatarUrl: currentUser.avatarUrl,
+      profileType: currentUser.profileType, isVerified: currentUser.isVerified ?? false, city: '' };
+    const { repost: _r, ...original } = post;
+    setPosts(prev => [{ ...original, createdAtIso: new Date().toISOString(), repost: { id, comment: comment.trim(), createdAt: 'agora', by } }, ...prev]);
+    avisarAcaoMissao();
+    return null;
+  };
+
+  const undoRepost = async (repostId: string) => {
+    const error = await removePost(repostId);
+    if (error) { reportFailure('desfazer o repost', error); return; }
+    setPosts(prev => prev.filter(p => p.repost?.id !== repostId));
+  };
+
+  const sharePostToStory = async (post: Post, caption: string, audience: 'all' | 'connections') => {
+    const error = await publicacaoNoStory(currentUser.id, post.id, caption, audience);
+    if (error) return error;
+    avisarAcaoMissao();
+    await refreshStories();
+    return null;
+  };
+
+  const setPostReposts = async (postId: string, allow: boolean) => {
+    updatePost(postId, p => ({ ...p, allowReposts: allow }));
+    const error = await definirRepostDaPublicacao(postId, allow);
+    if (error) { reportFailure('mudar o repost da publicação', error); await reloadPost(postId); return; }
+    // desligar desfaz os reposts no banco; some também da tela
+    if (!allow) setPosts(prev => prev.filter(p => !(p.id === postId && p.repost)));
   };
 
   // Contadores de seguidores/seguindo acompanham a ação na hora, como no Instagram
@@ -1452,6 +1502,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         votePoll,
         createPost,
         deletePost,
+        repostPost,
+        undoRepost,
+        sharePostToStory,
+        setPostReposts,
         loadMorePosts,
         feedFilter,
         changeFeedFilter,
@@ -1480,6 +1534,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshCommunities,
         storyGroups,
         refreshStories,
+        storyPedido,
+        setStoryPedido,
         events,
         refreshEvents,
         rsvpEvent,

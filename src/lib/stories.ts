@@ -8,7 +8,9 @@ import { uploadPosterFor } from './videoPoster';
 export async function fetchStoryGroups(me: string): Promise<StoryGroup[]> {
   const { data, error } = await supabase
     .from('stories')
-    .select('id, user_id, media_url, media_type, caption, audience, created_at, expires_at, author:profiles!stories_user_id_fkey(username, display_name, avatar_url), story_views(viewer_id)')
+    .select('id, user_id, media_url, media_type, caption, audience, created_at, expires_at, post_id, author:profiles!stories_user_id_fkey(username, display_name, avatar_url), story_views(viewer_id), '
+      + 'post:posts!stories_post_id_fkey(id, content, media_urls, media_type, author:profiles!posts_user_id_fkey(username, avatar_url, display_name)), '
+      + 'story_tags(user_id, profile:profiles!story_tags_user_id_fkey(username)), story_reactions(user_id, emoji)')
     .gt('expires_at', new Date().toISOString())
     .order('created_at', { ascending: true });
 
@@ -29,7 +31,18 @@ export async function fetchStoryGroups(me: string): Promise<StoryGroup[]> {
       createdAt: formatRelativeTime(row.created_at),
       expiresAt: row.expires_at,
       // O RLS devolve ao autor todas as visualizações e aos demais só a própria
-      viewedByMe: row.user_id === me || (row.story_views ?? []).some((v: any) => v.viewer_id === me)
+      viewedByMe: row.user_id === me || (row.story_views ?? []).some((v: any) => v.viewer_id === me),
+      // publicação levada ao story: null quando quem vê não alcança a publicação (bloqueio, ficou só conexões...)
+      sharedPost: row.post_id ? (row.post ? {
+        id: row.post.id,
+        username: row.post.author?.username ?? '',
+        avatarUrl: avatarOrDefault(row.post.author?.avatar_url, row.post.author?.display_name ?? 'U'),
+        content: row.post.content ?? '',
+        mediaUrl: row.post.media_urls?.[0] ?? '',
+        mediaType: row.post.media_type === 'video' ? 'video' : 'image'
+      } : null) : undefined,
+      tags: (row.story_tags ?? []).map((t: any) => ({ userId: t.user_id, username: t.profile?.username ?? '' })).filter((t: any) => t.username),
+      myReaction: (row.story_reactions ?? []).find((r: any) => r.user_id === me)?.emoji
     };
     const group: StoryGroup = groups.get(row.user_id) ?? {
       userId: row.user_id,
@@ -90,5 +103,62 @@ export async function fetchStoryViewers(storyId: string) {
 
 export async function deleteStory(storyId: string) {
   const { error } = await supabase.from('stories').delete().eq('id', storyId);
+  return error?.message ?? null;
+}
+
+// ----------------- REAÇÕES, COMENTÁRIOS E MARCAÇÕES ----------------- //
+
+export const REACOES_STORY = ['❤️', '🔥', '😍', '😂', '😮', '👏'] as const;
+
+/** Reage ao story (trocar = outro emoji; o mesmo emoji de novo tira a reação) */
+export async function reagirAoStory(me: string, storyId: string, emoji: string | null) {
+  const { error } = emoji
+    ? await supabase.from('story_reactions').upsert({ story_id: storyId, user_id: me, emoji }, { onConflict: 'story_id,user_id' })
+    : await supabase.from('story_reactions').delete().eq('story_id', storyId).eq('user_id', me);
+  return error?.message ?? null;
+}
+
+export interface StoryComment { id: string; userId: string; username: string; avatarUrl: string; content: string; createdAt: string }
+
+export async function fetchStoryComments(storyId: string): Promise<StoryComment[]> {
+  const { data } = await supabase
+    .from('story_comments')
+    .select('id, user_id, content, created_at, author:profiles!story_comments_user_id_fkey(username, display_name, avatar_url)')
+    .eq('story_id', storyId)
+    .order('created_at', { ascending: true })
+    .limit(200);
+  return ((data ?? []) as any[]).map(c => ({
+    id: c.id,
+    userId: c.user_id,
+    username: c.author?.username ?? '',
+    avatarUrl: avatarOrDefault(c.author?.avatar_url, c.author?.display_name ?? 'U'),
+    content: c.content,
+    createdAt: formatRelativeTime(c.created_at)
+  }));
+}
+
+export async function comentarNoStory(me: string, storyId: string, texto: string) {
+  const { error } = await supabase.from('story_comments').insert({ story_id: storyId, user_id: me, content: texto.trim() });
+  if (!error) avisarAcaoMissao();
+  return error ? (error.message.includes('row-level security') ? 'Não é possível comentar neste story.' : error.message) : null;
+}
+
+export async function apagarComentarioDoStory(commentId: string) {
+  const { error } = await supabase.from('story_comments').delete().eq('id', commentId);
+  return error?.message ?? null;
+}
+
+/** Quem reagiu (só o dono do story enxerga) */
+export async function fetchStoryReactions(storyId: string) {
+  const { data } = await supabase
+    .from('story_reactions')
+    .select('emoji, user:profiles!story_reactions_user_id_fkey(id, username, display_name, avatar_url)')
+    .eq('story_id', storyId);
+  return new Map(((data ?? []) as any[]).map(r => [r.user?.id as string, r.emoji as string]));
+}
+
+/** Tira a minha marcação de um story */
+export async function removerMarcacao(me: string, storyId: string) {
+  const { error } = await supabase.from('story_tags').delete().eq('story_id', storyId).eq('user_id', me);
   return error?.message ?? null;
 }

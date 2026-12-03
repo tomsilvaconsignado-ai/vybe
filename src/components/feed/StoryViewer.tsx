@@ -1,14 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Eye, Trash2, Users } from 'lucide-react';
+import { X, Eye, Trash2, Users, MessageCircle, Send, Repeat2 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { StoryGroup } from '../../types';
-import { deleteStory, fetchStoryViewers, markStoryViewed } from '../../lib/stories';
+import {
+  deleteStory, fetchStoryViewers, markStoryViewed, REACOES_STORY, reagirAoStory, fetchStoryComments,
+  comentarNoStory, apagarComentarioDoStory, fetchStoryReactions, removerMarcacao, type StoryComment
+} from '../../lib/stories';
 import { notify, askConfirm } from '../common/Feedback';
 import { posterOf } from '../../lib/videoPoster';
 
 interface StoryViewerProps {
   groups: StoryGroup[];
   startGroupIndex: number;
+  /** abrir direto neste story (link de notificação) */
+  startStoryId?: string | null;
   onClose: () => void;
 }
 
@@ -16,17 +21,26 @@ const IMAGE_DURATION_MS = 5000;
 
 type Viewer = Awaited<ReturnType<typeof fetchStoryViewers>>[number];
 
-export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupIndex, onClose }) => {
-  const { currentUser, refreshStories, setSelectedProfileId, startOrOpenConversation } = useApp();
+export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupIndex, startStoryId = null, onClose }) => {
+  const { currentUser, refreshStories, setSelectedProfileId, startOrOpenConversation, setOpenPostId } = useApp();
   const [groupIndex, setGroupIndex] = useState(startGroupIndex);
   const [storyIndex, setStoryIndex] = useState(() => {
+    const stories = groups[startGroupIndex]?.stories ?? [];
+    const pedido = startStoryId ? stories.findIndex(s => s.id === startStoryId) : -1;
+    if (pedido >= 0) return pedido;
     // Começa no primeiro story ainda não visto, como no Instagram
-    const firstUnseen = groups[startGroupIndex]?.stories.findIndex(s => !s.viewedByMe) ?? 0;
+    const firstUnseen = stories.findIndex(s => !s.viewedByMe);
     return firstUnseen > 0 ? firstUnseen : 0;
   });
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
   const [viewers, setViewers] = useState<Viewer[] | null>(null);
+  const [reacoesDosViewers, setReacoesDosViewers] = useState<Map<string, string>>(new Map());
+  const [comments, setComments] = useState<StoryComment[] | null>(null);
+  const [texto, setTexto] = useState('');
+  const [digitando, setDigitando] = useState(false);
+  const [minhaReacao, setMinhaReacao] = useState<Record<string, string | undefined>>({});
+  const [semMarcacao, setSemMarcacao] = useState<Set<string>>(new Set());
   const videoRef = useRef<HTMLVideoElement>(null);
   // Toque curto navega; segurar só pausa (como no Instagram)
   const pressStartedAt = useRef(0);
@@ -34,6 +48,8 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
   const group = groups[groupIndex];
   const story = group?.stories[storyIndex];
   const isMine = group?.userId === currentUser.id;
+  // painel aberto ou digitando: o story para de andar
+  const parado = paused || !!viewers || !!comments || digitando;
 
   const next = () => {
     if (!group) return;
@@ -51,13 +67,15 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
     if (!story) return;
     setProgress(0);
     setViewers(null);
+    setComments(null);
+    setTexto('');
     if (!isMine && !story.viewedByMe) markStoryViewed(currentUser.id, story.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [story?.id]);
 
   // Avanço automático das imagens (vídeos avançam ao terminar)
   useEffect(() => {
-    if (!story || story.mediaType === 'video' || paused || viewers) return;
+    if (!story || (story.mediaType === 'video' && !story.sharedPost) || parado) return;
     const started = Date.now() - (progress / 100) * IMAGE_DURATION_MS;
     const timer = setInterval(() => {
       const pct = Math.min(100, ((Date.now() - started) / IMAGE_DURATION_MS) * 100);
@@ -69,10 +87,16 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
     }, 50);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, paused, viewers]);
+  }, [story?.id, parado]);
+
+  useEffect(() => {
+    if (parado) videoRef.current?.pause();
+    else videoRef.current?.play().catch(() => undefined);
+  }, [parado]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (digitando) return;
       if (e.key === 'Escape') onClose();
       if (e.key === 'ArrowRight') next();
       if (e.key === 'ArrowLeft') prev();
@@ -86,6 +110,10 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
 
   if (!group || !story) return null;
 
+  const reacao = story.id in minhaReacao ? minhaReacao[story.id] : story.myReaction;
+  const marcados = story.tags.filter(t => !semMarcacao.has(`${story.id}:${t.userId}`));
+  const meMarcaram = marcados.some(t => t.userId === currentUser.id);
+
   const handleDelete = async () => {
     if (!(await askConfirm({ title: 'Apagar story?', message: 'Ele deixa de aparecer para todos.', confirmLabel: 'Apagar', danger: true }))) return;
     const error = await deleteStory(story.id);
@@ -95,9 +123,48 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
   };
 
   const openViewers = async () => {
-    setPaused(true);
-    setViewers(await fetchStoryViewers(story.id));
+    const [lista, reacoes] = await Promise.all([fetchStoryViewers(story.id), fetchStoryReactions(story.id)]);
+    setReacoesDosViewers(reacoes);
+    setViewers(lista);
   };
+
+  const openComments = async () => {
+    setComments(await fetchStoryComments(story.id));
+  };
+
+  const reagir = async (emoji: string) => {
+    const novo = reacao === emoji ? null : emoji;
+    setMinhaReacao(m => ({ ...m, [story.id]: novo ?? undefined }));
+    const error = await reagirAoStory(currentUser.id, story.id, novo);
+    if (error) {
+      setMinhaReacao(m => ({ ...m, [story.id]: reacao }));
+      notify('Não foi possível reagir a este story.');
+    }
+  };
+
+  const enviarComentario = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!texto.trim()) return;
+    const error = await comentarNoStory(currentUser.id, story.id, texto);
+    if (error) { notify(error); return; }
+    setTexto('');
+    setComments(await fetchStoryComments(story.id));
+  };
+
+  const apagarComentario = async (id: string) => {
+    const error = await apagarComentarioDoStory(id);
+    if (error) { notify('Não foi possível apagar o comentário.'); return; }
+    setComments(c => c?.filter(x => x.id !== id) ?? null);
+  };
+
+  const tirarMarcacao = async () => {
+    const error = await removerMarcacao(currentUser.id, story.id);
+    if (error) { notify('Não foi possível tirar a marcação.'); return; }
+    setSemMarcacao(s => new Set(s).add(`${story.id}:${currentUser.id}`));
+    notify('Sua marcação foi removida.');
+  };
+
+  const shared = story.sharedPost;
 
   return (
     <div className="fixed inset-0 z-[70] bg-black flex items-center justify-center select-none">
@@ -137,7 +204,29 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
         </div>
 
         {/* Mídia */}
-        {story.mediaType === 'video' ? (
+        {shared !== undefined ? (
+          // Publicação levada ao story: cartão com a publicação e o autor
+          <div className="w-full h-full flex items-center justify-center p-6 bg-[radial-gradient(120%_90%_at_20%_0%,#4a044e,#0b0614_70%)]">
+            {shared ? (
+              <div className="w-full max-w-[320px] rounded-2xl overflow-hidden bg-zinc-950 border border-white/10 shadow-2xl">
+                <div className="flex items-center gap-2 px-3 py-2.5">
+                  <img src={shared.avatarUrl} alt="" className="w-7 h-7 rounded-full object-cover" />
+                  <span className="text-sm font-semibold text-white truncate">{shared.username}</span>
+                </div>
+                {shared.mediaUrl ? (
+                  shared.mediaType === 'video'
+                    ? <img src={posterOf(shared.mediaUrl)} alt="" className="w-full aspect-[4/5] object-cover bg-black" />
+                    : <img src={shared.mediaUrl} alt={`Publicação de @${shared.username}`} className="w-full aspect-[4/5] object-cover bg-black" />
+                ) : (
+                  <p className="px-4 py-8 text-center text-lg font-semibold text-white leading-snug line-clamp-6">{shared.content}</p>
+                )}
+                {shared.mediaUrl && shared.content && <p className="px-3 py-2.5 text-[13px] text-zinc-200 line-clamp-2">{shared.content}</p>}
+              </div>
+            ) : (
+              <p className="text-sm text-white/70 text-center">Esta publicação não está mais disponível.</p>
+            )}
+          </div>
+        ) : story.mediaType === 'video' ? (
           <video
             ref={videoRef}
             key={story.id}
@@ -163,37 +252,114 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
               aria-label={i === 0 ? 'Story anterior' : 'Próximo story'}
               className={i === 0 ? 'w-1/3 h-full' : 'w-2/3 h-full'}
               onClick={() => { if (Date.now() - pressStartedAt.current < 250) action(); }}
-              onPointerDown={() => { pressStartedAt.current = Date.now(); setPaused(true); videoRef.current?.pause(); }}
-              onPointerUp={() => { setPaused(false); videoRef.current?.play(); }}
+              onPointerDown={() => { pressStartedAt.current = Date.now(); setPaused(true); }}
+              onPointerUp={() => { setPaused(false); }}
               onPointerLeave={() => { setPaused(false); }}
             />
           ))}
         </div>
 
-        {/* Legenda e ações */}
-        <div className="absolute bottom-0 inset-x-0 z-20 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/80 to-transparent space-y-3">
-          {story.caption && <p className="text-sm text-white text-center drop-shadow">{story.caption}</p>}
-          {isMine ? (
-            <button type="button" onClick={openViewers} className="mx-auto flex items-center gap-1.5 text-xs font-semibold text-white/90 cursor-pointer">
-              <Eye className="w-4 h-4" /> Quem viu
-            </button>
-          ) : (
+        {/* Legenda, marcações e ações */}
+        <div className="absolute bottom-0 inset-x-0 z-20 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/85 to-transparent space-y-3">
+          {shared && (
             <button
               type="button"
-              onClick={() => { onClose(); startOrOpenConversation(group.userId); }}
-              className="w-full py-2.5 rounded-full border border-white/40 text-sm text-white/90 cursor-pointer"
+              onClick={() => { onClose(); setOpenPostId(shared.id); }}
+              className="mx-auto flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-black text-xs font-bold cursor-pointer"
             >
-              Responder por mensagem
+              <Repeat2 className="w-4 h-4" /> Ver publicação
             </button>
+          )}
+          {story.caption && <p className="text-sm text-white text-center drop-shadow">{story.caption}</p>}
+          {marcados.length > 0 && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {marcados.map(t => (
+                <button
+                  key={t.userId}
+                  type="button"
+                  onClick={() => { onClose(); setSelectedProfileId(t.userId); }}
+                  className="px-2.5 py-1 rounded-full bg-white/15 text-xs font-semibold text-white cursor-pointer"
+                >
+                  @{t.username}
+                </button>
+              ))}
+              {meMarcaram && (
+                <button type="button" onClick={tirarMarcacao} className="px-2.5 py-1 rounded-full text-xs text-white/70 underline cursor-pointer">
+                  Remover minha marcação
+                </button>
+              )}
+            </div>
+          )}
+
+          {isMine ? (
+            <div className="flex items-center justify-center gap-6">
+              <button type="button" onClick={openViewers} className="flex items-center gap-1.5 text-xs font-semibold text-white/90 cursor-pointer">
+                <Eye className="w-4 h-4" /> Quem viu e reagiu
+              </button>
+              <button type="button" onClick={openComments} className="flex items-center gap-1.5 text-xs font-semibold text-white/90 cursor-pointer">
+                <MessageCircle className="w-4 h-4" /> Comentários
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-center gap-1" role="group" aria-label="Reagir ao story">
+                {REACOES_STORY.map(emoji => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => reagir(emoji)}
+                    aria-pressed={reacao === emoji}
+                    aria-label={`Reagir com ${emoji}`}
+                    className={`w-11 h-11 rounded-full text-2xl flex items-center justify-center cursor-pointer transition-transform active:scale-90 ${reacao === emoji ? 'bg-white/25 scale-110' : 'hover:bg-white/10'}`}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+              <form onSubmit={enviarComentario} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={texto}
+                  maxLength={300}
+                  onChange={e => setTexto(e.target.value)}
+                  onFocus={() => setDigitando(true)}
+                  onBlur={() => setDigitando(false)}
+                  placeholder="Comentar no story..."
+                  aria-label="Comentar no story"
+                  className="flex-1 min-w-0 px-4 py-2.5 rounded-full bg-black/40 border border-white/40 text-sm text-white placeholder:text-white/60 focus:outline-none focus:border-white"
+                />
+                {texto.trim() ? (
+                  <button type="submit" className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center text-white cursor-pointer" aria-label="Publicar comentário">
+                    <Send className="w-5 h-5" />
+                  </button>
+                ) : (
+                  <>
+                    <button type="button" onClick={openComments} className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center text-white cursor-pointer" aria-label="Ver comentários">
+                      <MessageCircle className="w-5 h-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { onClose(); startOrOpenConversation(group.userId); }}
+                      className="h-11 px-3 shrink-0 rounded-full border border-white/40 text-xs text-white/90 cursor-pointer"
+                    >
+                      Mensagem
+                    </button>
+                  </>
+                )}
+              </form>
+            </>
           )}
         </div>
 
-        {/* Lista de quem visualizou */}
+        {/* Quem visualizou (e a reação de cada um) */}
         {viewers && (
           <div className="absolute inset-x-0 bottom-0 z-30 max-h-[60%] bg-painel rounded-t-3xl p-4 overflow-y-auto">
             <div className="flex items-center justify-between mb-3">
-              <h4 className="text-sm font-bold text-white">{viewers.length} visualizaç{viewers.length === 1 ? 'ão' : 'ões'}</h4>
-              <button type="button" onClick={() => { setViewers(null); setPaused(false); }} className="p-1 text-zinc-400 cursor-pointer" aria-label="Fechar lista">
+              <h4 className="text-sm font-bold text-white">
+                {viewers.length} visualizaç{viewers.length === 1 ? 'ão' : 'ões'}
+                {reacoesDosViewers.size > 0 && <span className="font-normal text-zinc-400"> · {reacoesDosViewers.size} reaç{reacoesDosViewers.size === 1 ? 'ão' : 'ões'}</span>}
+              </h4>
+              <button type="button" onClick={() => setViewers(null)} className="p-1 text-zinc-400 cursor-pointer" aria-label="Fechar lista">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -206,9 +372,55 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
                     <p className="text-xs font-semibold text-white truncate">{v.displayName}</p>
                     <p className="text-[10px] text-zinc-400">@{v.username} • {v.viewedAt}</p>
                   </div>
+                  {reacoesDosViewers.get(v.id) && <span className="text-xl" aria-label={`Reagiu com ${reacoesDosViewers.get(v.id)}`}>{reacoesDosViewers.get(v.id)}</span>}
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* Comentários do story */}
+        {comments && (
+          <div className="absolute inset-x-0 bottom-0 z-30 max-h-[65%] bg-painel rounded-t-3xl p-4 flex flex-col">
+            <div className="flex items-center justify-between mb-3">
+              <h4 className="text-sm font-bold text-white">{comments.length} comentário{comments.length === 1 ? '' : 's'}</h4>
+              <button type="button" onClick={() => setComments(null)} className="p-1 text-zinc-400 cursor-pointer" aria-label="Fechar comentários">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-3">
+              {comments.length === 0 && <p className="text-xs text-zinc-400">{isMine ? 'Ninguém comentou ainda.' : 'Seja o primeiro a comentar.'}</p>}
+              {comments.map(c => (
+                <div key={c.id} className="flex items-start gap-2.5">
+                  <img src={c.avatarUrl} alt="" className="w-8 h-8 rounded-full object-cover" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[13px] text-zinc-100 break-words"><b className="text-white">{c.username}</b> {c.content}</p>
+                    <p className="text-[10px] text-zinc-500">{c.createdAt}</p>
+                  </div>
+                  {(isMine || c.userId === currentUser.id) && (
+                    <button type="button" onClick={() => apagarComentario(c.id)} className="p-1 text-zinc-500 hover:text-rose-400 cursor-pointer" aria-label="Apagar comentário">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+            {!isMine && (
+              <form onSubmit={enviarComentario} className="mt-3 flex items-center gap-2">
+                <input
+                  type="text"
+                  value={texto}
+                  maxLength={300}
+                  onChange={e => setTexto(e.target.value)}
+                  placeholder="Escreva um comentário..."
+                  aria-label="Escreva um comentário"
+                  className="flex-1 min-w-0 px-3.5 py-2.5 bg-zinc-900/80 border border-purple-900/30 rounded-full text-sm text-zinc-100 focus:outline-none focus:border-purple-500"
+                />
+                <button type="submit" disabled={!texto.trim()} className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center text-fuchsia-400 disabled:opacity-40 cursor-pointer" aria-label="Publicar comentário">
+                  <Send className="w-5 h-5" />
+                </button>
+              </form>
+            )}
           </div>
         )}
       </div>

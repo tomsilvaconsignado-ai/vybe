@@ -194,6 +194,35 @@ export const SettingsView: React.FC = () => {
               <span className="sr-only">Mostrar quando estou online</span>
             </button>
           </div>
+
+          <div className="flex items-center justify-between gap-4 pt-4 border-t border-white/[0.06]">
+            <div>
+              <h4 className="text-xs font-bold text-zinc-200">Permitir repost das minhas publicações</h4>
+              <p className="text-[12px] text-zinc-400">
+                Outros membros podem repostar suas publicações públicas no perfil deles e colocá-las no story,
+                sempre com o seu nome. Publicações "só conexões" nunca podem ser repostadas. Se você desligar,
+                os reposts que já existem são desfeitos.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={currentUser.allowReposts !== false}
+              onClick={async () => {
+                const ligar = currentUser.allowReposts === false;
+                if (!ligar && !(await askConfirm({ title: 'Desligar repost?', message: 'Os reposts e stories que levam suas publicações serão desfeitos.', confirmLabel: 'Desligar' }))) return;
+                updateCurrentUser({ allowReposts: ligar });
+              }}
+              className={`relative w-12 h-7 rounded-full shrink-0 transition-colors cursor-pointer ${
+                currentUser.allowReposts !== false ? 'bg-emerald-600' : 'bg-zinc-700'
+              }`}
+            >
+              <span className={`absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${
+                currentUser.allowReposts !== false ? 'left-6' : 'left-1'
+              }`} />
+              <span className="sr-only">Permitir repost das minhas publicações</span>
+            </button>
+          </div>
         </div>
 
         {/* Section 2: Notifications & Discreet Screen Mode */}

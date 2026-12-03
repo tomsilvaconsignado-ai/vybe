@@ -112,7 +112,8 @@ export const StoryComposer: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           maxLength={200}
           value={caption}
           onChange={e => setCaption(e.target.value)}
-          placeholder="Legenda (opcional)"
+          placeholder="Legenda (opcional). Use @usuario para marcar alguém"
+          aria-label="Legenda do story. Use @usuario para marcar alguém"
           className="w-full px-3.5 py-2.5 bg-zinc-900/80 border border-purple-900/30 rounded-xl text-sm text-zinc-100 focus:outline-none focus:border-purple-500"
         />
 

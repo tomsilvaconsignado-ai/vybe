@@ -1,14 +1,38 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Plus } from 'lucide-react';
 import { StoryViewer } from './StoryViewer';
 import { StoryComposer } from './StoryComposer';
+import { notify } from '../common/Feedback';
 
 // Barra de stories: o anel do story novo é um neon que gira devagar; o já visto fica cinza e parado.
 export const StoriesBar: React.FC = () => {
-  const { storyGroups, currentUser } = useApp();
+  const { storyGroups, currentUser, storyPedido, setStoryPedido, refreshStories } = useApp();
   const [openGroupIndex, setOpenGroupIndex] = useState<number | null>(null);
+  const [startStoryId, setStartStoryId] = useState<string | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+
+  // Aviso de story (marcação, reação, comentário): abre direto nele; se já expirou, avisa
+  const recarregadoPara = useRef<string | null>(null);
+  useEffect(() => {
+    if (!storyPedido || !currentUser.id) return;
+    const i = storyGroups.findIndex(g => g.stories.some(s => s.id === storyPedido));
+    if (i >= 0) {
+      setStartStoryId(storyPedido);
+      setOpenGroupIndex(i);
+      setStoryPedido(null);
+      return;
+    }
+    if (recarregadoPara.current === storyPedido) {
+      // já recarregou a lista e o story não veio: expirou, foi apagado ou não é visível
+      notify('Este story não está mais disponível (stories duram 24 horas).');
+      setStoryPedido(null);
+      return;
+    }
+    recarregadoPara.current = storyPedido;
+    refreshStories();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storyPedido, storyGroups, currentUser.id]);
 
   const myGroupIndex = storyGroups.findIndex(g => g.userId === currentUser.id);
   // novos primeiro (como no Instagram), depois os já vistos
@@ -74,7 +98,8 @@ export const StoriesBar: React.FC = () => {
         <StoryViewer
           groups={storyGroups}
           startGroupIndex={openGroupIndex}
-          onClose={() => setOpenGroupIndex(null)}
+          startStoryId={startStoryId}
+          onClose={() => { setOpenGroupIndex(null); setStartStoryId(null); }}
         />
       )}
       {composerOpen && <StoryComposer onClose={() => setComposerOpen(false)} />}

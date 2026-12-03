@@ -126,6 +126,7 @@ export function mapProfileRow(row: any): UserProfile {
     statusText: row.status_text ?? undefined,
     discreetModeEnabled: row.discreet_mode_enabled,
     showOnlineStatus: row.show_online_status ?? true,
+    allowReposts: row.allow_reposts ?? true,
     growth: mapGrowth(one<any>(row.profile_growth), !!row.avatar_url)
   };
 }
@@ -175,6 +176,7 @@ const EDITABLE_COLUMNS: Partial<Record<keyof UserProfile, string>> = {
   statusText: 'status_text',
   discreetModeEnabled: 'discreet_mode_enabled',
   showOnlineStatus: 'show_online_status',
+  allowReposts: 'allow_reposts',
   interests: 'interests',
   gender: 'gender',
   orientation: 'orientation'

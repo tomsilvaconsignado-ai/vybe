@@ -17,8 +17,10 @@ import {
   BadgeCheck,
   CheckCircle2,
   Trash2,
-  Link2
+  Link2,
+  Repeat2
 } from 'lucide-react';
+import { RepostSheet } from './RepostSheet';
 import { Post } from '../../types';
 import { notify, askConfirm } from '../common/Feedback';
 import { feedVersionUrl } from '../../lib/media';
@@ -50,8 +52,12 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
     votePoll,
     setSelectedProfileId,
     setReportModalTarget,
-    deletePost
+    deletePost,
+    undoRepost,
+    setPostReposts
   } = useApp();
+  const [shareOpen, setShareOpen] = useState(false);
+  const repostMeu = post.repost?.by.id === currentUser.id;
 
   const [activeMediaIndex, setActiveMediaIndex] = useState(0);
   const [showAllComments, setShowAllComments] = useState(!!highlightCommentId);
@@ -141,6 +147,24 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
       aria-setsize={total}
     >
 
+      {/* Repost: quem repostou (e o que disse) por cima da publicação original */}
+      {post.repost && (
+        <div className="px-3.5 pt-2.5 space-y-1">
+          <button
+            type="button"
+            onClick={() => setSelectedProfileId(post.repost!.by.id)}
+            className="flex items-center gap-1.5 text-[13px] font-semibold text-zinc-400 hover:text-zinc-200 cursor-pointer"
+          >
+            <Repeat2 className="w-4 h-4" aria-hidden />
+            {repostMeu ? 'Você repostou' : `${post.repost.by.username} repostou`}
+            <span className="font-normal text-zinc-500">· {post.repost.createdAt}</span>
+          </button>
+          {post.repost.comment && (
+            <p className="text-[14px] text-zinc-100 leading-snug whitespace-pre-line"><TextoComMencoes texto={post.repost.comment} /></p>
+          )}
+        </div>
+      )}
+
       {/* Cabeçalho */}
       <div className="pl-3 pr-1 py-2 flex items-center justify-between">
         <button
@@ -202,6 +226,31 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
                   className="w-full min-h-[44px] px-3 py-2 text-left text-sm text-rose-400 hover:bg-rose-950/40 flex items-center gap-2 cursor-pointer"
                 >
                   <ShieldAlert className="w-4 h-4" /> Denunciar
+                </button>
+              )}
+              {repostMeu && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { setShowMenu(false); undoRepost(post.repost!.id); }}
+                  className="w-full min-h-[44px] px-3 py-2 text-left text-sm text-zinc-300 hover:bg-purple-950/50 flex items-center gap-2 cursor-pointer"
+                >
+                  <Repeat2 className="w-4 h-4" /> Desfazer repost
+                </button>
+              )}
+              {isOwner && post.visibility === 'public' && !post.communityId && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={async () => {
+                    setShowMenu(false);
+                    const ligar = post.allowReposts === false;
+                    if (!ligar && !(await askConfirm({ title: 'Desligar repost?', message: 'Os reposts e stories que levam esta publicação serão desfeitos.', confirmLabel: 'Desligar' }))) return;
+                    setPostReposts(post.id, ligar);
+                  }}
+                  className="w-full min-h-[44px] px-3 py-2 text-left text-sm text-zinc-300 hover:bg-purple-950/50 flex items-center gap-2 cursor-pointer"
+                >
+                  <Repeat2 className="w-4 h-4" /> {post.allowReposts === false ? 'Permitir repost' : 'Não permitir repost'}
                 </button>
               )}
               <button type="button" role="menuitem" onClick={copyLink} className="w-full min-h-[44px] px-3 py-2 text-left text-sm text-zinc-300 hover:bg-purple-950/50 flex items-center gap-2 cursor-pointer">
@@ -374,7 +423,10 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
           >
             <MessageCircle className="w-[26px] h-[26px] -scale-x-100" strokeWidth={1.9} />
           </button>
-          <button type="button" onClick={sharePost} className="w-11 h-11 flex items-center justify-center text-zinc-100 hover:text-zinc-400 cursor-pointer" aria-label="Compartilhar">
+          <button type="button" onClick={() => setShareOpen(true)} className="w-11 h-11 flex items-center justify-center text-zinc-100 hover:text-zinc-400 cursor-pointer" aria-label="Repostar ou compartilhar" aria-haspopup="dialog">
+            <Repeat2 className="w-[26px] h-[26px]" strokeWidth={1.9} />
+          </button>
+          <button type="button" onClick={sharePost} className="w-11 h-11 flex items-center justify-center text-zinc-100 hover:text-zinc-400 cursor-pointer" aria-label="Enviar por WhatsApp e outros">
             <Send className="w-[24px] h-[24px]" strokeWidth={1.9} />
           </button>
         </div>
@@ -482,6 +534,7 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
           )}
         </form>
       </div>
+      {shareOpen && <RepostSheet post={post} onClose={() => setShareOpen(false)} onShareOutside={sharePost} />}
     </article>
   );
 };

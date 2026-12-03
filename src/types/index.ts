@@ -104,6 +104,7 @@ export interface UserProfile {
   statusText?: string;
   discreetModeEnabled?: boolean;
   showOnlineStatus?: boolean;         // mostra "online" (e vê o dos outros); ligado por padrão
+  allowReposts?: boolean;             // deixa repostarem e levarem minhas publicações ao story; ligado por padrão
   /** selos e benefícios do programa de crescimento (fundador, embaixador, VIP, destaque, indicador) */
   growth?: ProfileGrowth;
 }
@@ -157,6 +158,10 @@ export interface Post {
   createdAtIso?: string;
   visibility: 'public' | 'connections_only';
   communityId?: string;
+  /** o autor deixa repostar/levar ao story (padrão: sim) */
+  allowReposts?: boolean;
+  /** quando esta entrada do feed é um repost: quem repostou e o comentário dele */
+  repost?: { id: string; comment: string; createdAt: string; by: Post['user'] };
 }
 
 export type CommunityAccess = 'public' | 'approval' | 'private';
@@ -374,6 +379,12 @@ export interface Story {
   createdAt: string;
   expiresAt: string;
   viewedByMe: boolean;
+  /** publicação levada ao story (null = indisponível para quem vê) */
+  sharedPost?: { id: string; username: string; avatarUrl: string; content: string; mediaUrl: string; mediaType: 'image' | 'video' } | null;
+  /** pessoas marcadas (@ na legenda) */
+  tags: { userId: string; username: string }[];
+  /** minha reação (emoji) a este story */
+  myReaction?: string;
 }
 
 // Stories agrupados por pessoa, como na barra do Instagram

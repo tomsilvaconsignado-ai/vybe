@@ -78,6 +78,12 @@ export const comentarioDoEndereco = (busca: string) => {
   return id && ID.test(id) ? id : null;
 };
 
+/** Story a abrir no feed (?story=<id>): avisos de marcação, reação e comentário no story */
+export const storyDoEndereco = (busca: string) => {
+  const id = new URLSearchParams(busca).get('story');
+  return id && ID.test(id) ? id : null;
+};
+
 /** Links para compartilhar: passam pelo endereço principal (?ir=<caminho>), que responde normalmente,
  *  para o WhatsApp, Facebook e outras redes montarem a prévia com a imagem do Vybelog. O app abre a tela certa. */
 export const linkCompartilhavel = (origem: string, caminho: string) => `${origem}/?ir=${encodeURIComponent(caminho)}`;

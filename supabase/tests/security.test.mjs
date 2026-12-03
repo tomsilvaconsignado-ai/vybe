@@ -1340,5 +1340,109 @@ console.log('\nAviso de mensagens por e-mail');
   await expectFail('membro não lê o registro de avisos', ids.b, `SELECT * FROM email_avisos_mensagens`);
 }
 
+console.log('\nRepost, story com publicação, marcação, reações e comentários no story');
+{
+  const u = { autor: '00000000-0000-0000-0000-0000000000a1', fa: '00000000-0000-0000-0000-0000000000a2', estranho: '00000000-0000-0000-0000-0000000000a3' };
+  await db.query(`INSERT INTO auth.users VALUES ($1,'ra@x.com',$2,now())`, [u.autor, meta('rautor')]);
+  await db.query(`INSERT INTO auth.users VALUES ($1,'rf@x.com',$2,now())`, [u.fa, meta('rfa')]);
+  await db.query(`INSERT INTO auth.users VALUES ($1,'re@x.com',$2,now())`, [u.estranho, meta('restranho')]);
+  const midia = (await db.query(`SELECT public.app_media_prefix() AS p`)).rows[0].p;
+  const post = async (uid, extra = {}) => (await as(uid, `INSERT INTO posts (user_id, content, media_urls, visibility) VALUES ($1, $2, $3, $4) RETURNING id`,
+    [uid, extra.content ?? 'foto', extra.media ?? [midia + uid + '/posts/a.jpg'], extra.visibility ?? 'public'])).rows[0].id;
+  const pub = await post(u.autor);
+  const conexoes = await post(u.autor, { visibility: 'connections_only' });
+  const n = async (uid, tipo) => (await db.query(`SELECT count(*)::int n FROM notifications WHERE user_id = $1 AND type = $2`, [uid, tipo])).rows[0].n;
+
+  // repost
+  const rep = await expectOk('fã reposta publicação pública', u.fa, `INSERT INTO posts (user_id, content, repost_of) VALUES ($1, 'olha isso', $2) RETURNING id`, [u.fa, pub]);
+  const repId = rep?.rows[0].id;
+  (await n(u.autor, 'repost')) === 1 ? ok('autor é avisado do repost') : bad('sem aviso de repost');
+  r = await db.query(`SELECT link FROM notifications WHERE user_id = $1 AND type = 'repost'`, [u.autor]);
+  r.rows[0]?.link === '/publicacao/' + pub ? ok('aviso de repost abre a publicação original') : bad('link do repost: ' + r.rows[0]?.link);
+  await expectFail('repostar duas vezes a mesma publicação', u.fa, `INSERT INTO posts (user_id, repost_of) VALUES ($1, $2)`, [u.fa, pub]);
+  await expectFail('repostar publicação "só conexões"', u.fa, `INSERT INTO posts (user_id, repost_of) VALUES ($1, $2)`, [u.fa, conexoes]);
+  await expectFail('repostar a própria publicação', u.autor, `INSERT INTO posts (user_id, repost_of) VALUES ($1, $2)`, [u.autor, pub]);
+  await expectFail('repostar um repost', u.estranho, `INSERT INTO posts (user_id, repost_of) VALUES ($1, $2)`, [u.estranho, repId]);
+  await expectFail('repost com mídia própria', u.estranho, `INSERT INTO posts (user_id, repost_of, media_urls) VALUES ($1, $2, '{https://x/b.jpg}')`, [u.estranho, pub]);
+  await expectFail('trocar a publicação de um repost', u.fa, `UPDATE posts SET repost_of = $2 WHERE id = $1`, [repId, conexoes]);
+  const fechado = await post(u.autor);
+  await expectOk('autor desliga o repost de uma publicação', u.autor, `UPDATE posts SET allow_reposts = false WHERE id = $1`, [fechado]);
+  await expectFail('repostar publicação com repost desligado', u.fa, `INSERT INTO posts (user_id, repost_of) VALUES ($1, $2)`, [u.fa, fechado]);
+  await expectFail('levar ao story publicação com repost desligado', u.fa, `INSERT INTO stories (user_id, media_url, post_id) VALUES ($1, '', $2)`, [u.fa, fechado]);
+  await expectOk('autor leva ao story a própria publicação com repost desligado', u.autor, `INSERT INTO stories (user_id, media_url, post_id) VALUES ($1, '', $2)`, [u.autor, fechado]);
+
+  // story com a publicação
+  const st = await expectOk('fã coloca a publicação no story', u.fa, `INSERT INTO stories (user_id, media_url, post_id) VALUES ($1, 'https://evil.example/x.jpg', $2) RETURNING id, media_url`, [u.fa, pub]);
+  st?.rows[0].media_url === midia + u.autor + '/posts/a.jpg' ? ok('mídia do story vem da publicação (não do cliente)') : bad('mídia do story: ' + st?.rows[0].media_url);
+  (await n(u.autor, 'story_share')) === 1 ? ok('autor é avisado do story') : bad('sem aviso de story');
+  await expectOk('autor coloca a própria publicação no story', u.autor, `INSERT INTO stories (user_id, media_url, post_id) VALUES ($1, '', $2)`, [u.autor, pub]);
+  await expectFail('story com publicação "só conexões" de outro', u.fa, `INSERT INTO stories (user_id, media_url, post_id) VALUES ($1, '', $2)`, [u.fa, conexoes]);
+
+  // autor fecha: reposts e stories de terceiros somem
+  await expectOk('autor torna a publicação "só conexões"', u.autor, `UPDATE posts SET visibility = 'connections_only' WHERE id = $1`, [pub]);
+  r = await db.query(`SELECT (SELECT count(*) FROM posts WHERE repost_of = $1)::int AS reps, (SELECT count(*) FROM stories WHERE post_id = $1 AND user_id <> $2)::int AS sts`, [pub, u.autor]);
+  r.rows[0].reps === 0 && r.rows[0].sts === 0 ? ok('reposts e stories de terceiros somem quando o autor fecha') : bad('sobrou: ' + JSON.stringify(r.rows[0]));
+  await expectOk('autor reabre a publicação', u.autor, `UPDATE posts SET visibility = 'public' WHERE id = $1`, [pub]);
+  await expectOk('fã reposta de novo', u.fa, `INSERT INTO posts (user_id, repost_of) VALUES ($1, $2)`, [u.fa, pub]);
+  await expectOk('autor desliga repost no perfil inteiro', u.autor, `UPDATE profiles SET allow_reposts = false WHERE id = $1`, [u.autor]);
+  r = await db.query(`SELECT count(*)::int n FROM posts WHERE repost_of = $1`, [pub]);
+  r.rows[0].n === 0 ? ok('desligar no perfil desfaz os reposts') : bad('repost sobrou após desligar no perfil');
+  await expectFail('repostar de quem desligou no perfil', u.fa, `INSERT INTO posts (user_id, repost_of) VALUES ($1, $2)`, [u.fa, pub]);
+  await expectOk('autor religa repost no perfil', u.autor, `UPDATE profiles SET allow_reposts = true WHERE id = $1`, [u.autor]);
+  await expectOk('fã reposta mais uma vez', u.fa, `INSERT INTO posts (user_id, repost_of) VALUES ($1, $2)`, [u.fa, pub]);
+  await expectOk('autor bloqueia o fã', u.autor, `SELECT public.block_user($1)`, [u.fa]);
+  r = await db.query(`SELECT count(*)::int n FROM posts WHERE repost_of = $1 AND user_id = $2`, [pub, u.fa]);
+  r.rows[0].n === 0 ? ok('bloqueio desfaz o repost') : bad('repost sobrou após bloqueio');
+  await expectFail('bloqueado não reposta', u.fa, `INSERT INTO posts (user_id, repost_of) VALUES ($1, $2)`, [u.fa, pub]);
+  await db.query(`DELETE FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2`, [u.autor, u.fa]);
+
+  // marcação no story
+  const marc = await expectOk('autor marca @rfa e @restranho na legenda', u.autor, `INSERT INTO stories (user_id, media_url, caption) VALUES ($1::uuid, public.app_media_prefix() || $1::text || '/stories/s.jpg', 'com @rfa e @RESTRANHO e @rautor') RETURNING id`, [u.autor]);
+  const sid = marc?.rows[0].id;
+  r = await db.query(`SELECT user_id FROM story_tags WHERE story_id = $1 ORDER BY user_id`, [sid]);
+  r.rows.length === 2 ? ok('marcou os citados (sem o próprio autor)') : bad('marcações: ' + JSON.stringify(r.rows));
+  (await n(u.fa, 'story_tag')) === 1 ? ok('marcado é avisado') : bad('marcado sem aviso');
+  r = await db.query(`SELECT link FROM notifications WHERE user_id = $1 AND type = 'story_tag'`, [u.fa]);
+  r.rows[0]?.link === '/?story=' + sid ? ok('aviso da marcação abre o story') : bad('link da marcação: ' + r.rows[0]?.link);
+  const soConexoes = await expectOk('story só de conexões cita o fã (não conectado)', u.autor, `INSERT INTO stories (user_id, media_url, caption, audience) VALUES ($1::uuid, public.app_media_prefix() || $1::text || '/stories/s.jpg', '@rfa', 'connections') RETURNING id`, [u.autor]);
+  r = await db.query(`SELECT count(*)::int n FROM story_tags WHERE story_id = $1`, [soConexoes?.rows[0].id]);
+  r.rows[0].n === 0 ? ok('quem não vê o story não é marcado') : bad('marcou quem não vê o story');
+  await expectFail('ninguém cria marcação direto', u.fa, `INSERT INTO story_tags (story_id, user_id) VALUES ($1, $2)`, [sid, u.v ?? u.estranho]);
+  await expectOk('marcado tira a própria marcação', u.estranho, `DELETE FROM story_tags WHERE story_id = $1 AND user_id = $2`, [sid, u.estranho]);
+  r = await db.query(`SELECT count(*)::int n FROM story_tags WHERE story_id = $1`, [sid]);
+  r.rows[0].n === 1 ? ok('marcação removida') : bad('marcação não saiu');
+  await expectOk('outro tenta tirar marcação alheia (ignorado)', u.estranho, `DELETE FROM story_tags WHERE story_id = $1 AND user_id = $2`, [sid, u.fa]);
+  r = await db.query(`SELECT count(*)::int n FROM story_tags WHERE story_id = $1`, [sid]);
+  r.rows[0].n === 1 ? ok('marcação alheia continua') : bad('apagou marcação alheia');
+
+  // reações
+  await expectOk('fã reage ao story', u.fa, `INSERT INTO story_reactions (story_id, user_id, emoji) VALUES ($1, $2, '🔥')`, [sid, u.fa]);
+  await expectOk('fã troca a reação', u.fa, `INSERT INTO story_reactions (story_id, user_id, emoji) VALUES ($1, $2, '❤️') ON CONFLICT (story_id, user_id) DO UPDATE SET emoji = EXCLUDED.emoji`, [sid, u.fa]);
+  (await n(u.autor, 'story_reaction')) === 1 ? ok('autor avisado uma vez da reação') : bad('avisos de reação: ' + await n(u.autor, 'story_reaction'));
+  await expectFail('emoji fora da lista', u.estranho, `INSERT INTO story_reactions (story_id, user_id, emoji) VALUES ($1, $2, 'xx')`, [sid, u.estranho]);
+  await expectFail('reagir em nome de outro', u.estranho, `INSERT INTO story_reactions (story_id, user_id, emoji) VALUES ($1, $2, '🔥')`, [sid, u.autor]);
+  await expectFail('reagir ao próprio story', u.autor, `INSERT INTO story_reactions (story_id, user_id, emoji) VALUES ($1, $2, '🔥')`, [sid, u.autor]);
+  await expectFail('reagir a story que não vê', u.estranho, `INSERT INTO story_reactions (story_id, user_id, emoji) VALUES ($1, $2, '🔥')`, [soConexoes?.rows[0].id, u.estranho]);
+  r = await as(u.autor, `SELECT emoji FROM story_reactions WHERE story_id = $1`, [sid]);
+  r.rows.length === 1 && r.rows[0].emoji === '❤️' ? ok('dono do story vê as reações') : bad('dono não vê reação');
+  r = await as(u.estranho, `SELECT * FROM story_reactions WHERE story_id = $1`, [sid]);
+  r.rows.length === 0 ? ok('outros não veem quem reagiu') : bad('reações expostas');
+
+  // comentários
+  await expectOk('estranho comenta no story público', u.estranho, `INSERT INTO story_comments (story_id, user_id, content) VALUES ($1, $2, 'que lindo')`, [sid, u.estranho]);
+  (await n(u.autor, 'story_comment')) === 1 ? ok('autor avisado do comentário') : bad('sem aviso de comentário');
+  r = await as(u.fa, `SELECT content FROM story_comments WHERE story_id = $1`, [sid]);
+  r.rows.length === 1 ? ok('quem vê o story vê os comentários') : bad('comentário invisível');
+  await expectFail('comentário vazio', u.fa, `INSERT INTO story_comments (story_id, user_id, content) VALUES ($1, $2, '   ')`, [sid, u.fa]);
+  await expectFail('comentar em story que não vê', u.estranho, `INSERT INTO story_comments (story_id, user_id, content) VALUES ($1, $2, 'oi')`, [soConexoes?.rows[0].id, u.estranho]);
+  r = await as(u.estranho, `SELECT * FROM story_comments WHERE story_id = $1`, [soConexoes?.rows[0].id]);
+  r.rows.length === 0 ? ok('comentários de story "só conexões" ficam escondidos') : bad('comentários expostos');
+  await expectOk('dono apaga comentário do seu story', u.autor, `DELETE FROM story_comments WHERE story_id = $1`, [sid]);
+  r = await db.query(`SELECT count(*)::int n FROM story_comments WHERE story_id = $1`, [sid]);
+  r.rows[0].n === 0 ? ok('comentário apagado pelo dono') : bad('comentário não saiu');
+  await db.query(`UPDATE stories SET expires_at = now() - interval '1 minute' WHERE id = $1`, [sid]);
+  await expectFail('comentar em story expirado', u.fa, `INSERT INTO story_comments (story_id, user_id, content) VALUES ($1, $2, 'oi')`, [sid, u.fa]);
+}
+
 console.log(failures ? `\n${failures} FALHA(S)` : '\nTodos os testes passaram');
 process.exit(failures ? 1 : 0);

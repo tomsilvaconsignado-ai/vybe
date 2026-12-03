@@ -25,7 +25,8 @@ import {
   MessageCircle,
   Ban,
   BadgeCheck,
-  Play
+  Play,
+  Repeat2
 } from 'lucide-react';
 import { EditProfileModal, EditProfileTab } from './EditProfileModal';
 import { AlbumPermissionsModal } from './AlbumPermissionsModal';
@@ -599,12 +600,13 @@ export const ProfileView: React.FC = () => {
             <div className="grid grid-cols-3 gap-[3px] sm:gap-1">
               {profilePosts.map(p => (
                 <button
-                  key={p.id}
+                  key={p.repost ? `r:${p.repost.id}` : p.id}
                   type="button"
                   onClick={() => setOpenPostId(p.id)}
                   className="relative aspect-[3/4] bg-zinc-950 overflow-hidden group cursor-pointer sm:rounded-md"
-                  aria-label="Abrir publicação"
+                  aria-label={p.repost ? `Abrir repost de @${p.user.username}` : 'Abrir publicação'}
                 >
+                  {p.repost && <Repeat2 className="absolute top-2 left-2 z-10 w-4 h-4 text-white drop-shadow" aria-hidden />}
                   {p.mediaUrls.length > 0 ? (
                     <>
                       <MediaThumb url={p.mediaUrls[0]} isVideo={p.mediaType === 'video'} className="w-full h-full object-cover" />

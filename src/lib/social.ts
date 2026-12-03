@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { mapProfileRow, avatarOrDefault } from './profiles';
 import { Post, PostComment, UserProfile } from '../types';
+import { montarComReposts } from './repost';
 
 // ----------------- FORMATAÇÃO ----------------- //
 
@@ -283,8 +284,20 @@ export function mapPostRow(row: any, me: string): Post {
     createdAt: formatRelativeTime(row.created_at),
     createdAtIso: row.created_at,
     visibility: row.visibility,
-    communityId: row.community_id ?? undefined
+    communityId: row.community_id ?? undefined,
+    allowReposts: row.allow_reposts ?? true
   };
+}
+
+// Reposts: busca as originais de uma vez e troca cada repost pela original (lib/repost.ts)
+async function comReposts(rows: any[], me: string): Promise<Post[]> {
+  const ids = [...new Set(rows.filter(r => r.repost_of).map(r => r.repost_of as string))];
+  let originais = new Map<string, Post>();
+  if (ids.length) {
+    const { data } = await supabase.from('posts').select(POST_SELECT).in('id', ids);
+    originais = new Map((data ?? []).map((row: any) => [row.id as string, mapPostRow(row, me)]));
+  }
+  return montarComReposts(rows, originais, row => mapPostRow(row, me));
 }
 
 export const FEED_PAGE_SIZE = 20;
@@ -311,7 +324,7 @@ export async function fetchFeed(me: string, before?: string, filtro: FeedFilter 
     console.error('[Vybelog] Falha ao carregar feed:', error.message);
     return [];
   }
-  return data.map(row => mapPostRow(row, me));
+  return comReposts(data, me);
 }
 
 // Quantas publicações chegaram depois da mais recente do feed (consulta leve: só a contagem)
@@ -338,8 +351,8 @@ export async function fetchForYou(me: string, offset = 0): Promise<Post[]> {
   const ids = (ordem as { post_id: string }[]).map(o => o.post_id);
   if (!ids.length) return [];
   const { data } = await supabase.from('posts').select(POST_SELECT).in('id', ids);
-  const porId = new Map((data ?? []).map(row => [row.id as string, mapPostRow(row, me)]));
-  return ids.map(id => porId.get(id)).filter((p): p is Post => !!p);
+  const porId = new Map((data ?? []).map((row: any) => [row.id as string, row]));
+  return comReposts(ids.map(id => porId.get(id)).filter(Boolean), me);
 }
 
 /** @usuario → id do perfil (links das menções) */
@@ -355,6 +368,8 @@ export async function fetchPost(postId: string, me: string): Promise<Post | null
     .eq('id', postId)
     .maybeSingle();
   if (error || !data) return null;
+  // link de um repost abre a publicação original
+  if ((data as any).repost_of) return fetchPost((data as any).repost_of, me);
   return mapPostRow(data, me);
 }
 
@@ -432,5 +447,34 @@ export async function fetchUserPosts(userId: string, me: string): Promise<Post[]
     console.error('[Vybelog] Falha ao carregar publicações do perfil:', error.message);
     return [];
   }
-  return data.map(row => mapPostRow(row, me));
+  return comReposts(data, me);
+}
+
+// ----------------- REPOST E STORY COM PUBLICAÇÃO ----------------- //
+
+const erroDeCompartilhar = (msg: string) =>
+  msg.includes('uq_posts_repost') || msg.includes('duplicate') ? 'Você já repostou esta publicação.'
+    : msg.includes('row-level security') ? 'Esta publicação não pode ser compartilhada.'
+    : msg;
+
+/** Reposta no próprio perfil (comentário opcional). Devolve o id do repost. */
+export async function repostar(me: string, postId: string, comentario: string): Promise<{ id: string | null; error: string | null }> {
+  const { data, error } = await supabase
+    .from('posts')
+    .insert({ user_id: me, content: comentario.trim(), media_urls: [], repost_of: postId })
+    .select('id')
+    .single();
+  return error ? { id: null, error: erroDeCompartilhar(error.message) } : { id: data.id as string, error: null };
+}
+
+/** Coloca a publicação no story (a mídia vem da própria publicação, no banco) */
+export async function publicacaoNoStory(me: string, postId: string, legenda: string, audience: 'all' | 'connections') {
+  const { error } = await supabase.from('stories').insert({ user_id: me, media_url: '', post_id: postId, caption: legenda.trim() || null, audience });
+  return error ? erroDeCompartilhar(error.message) : null;
+}
+
+/** Liga/desliga o repost de uma publicação minha (desligar desfaz os reposts dela) */
+export async function definirRepostDaPublicacao(postId: string, permitir: boolean) {
+  const { error } = await supabase.from('posts').update({ allow_reposts: permitir }).eq('id', postId);
+  return error?.message ?? null;
 }
