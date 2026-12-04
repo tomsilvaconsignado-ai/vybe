@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { exportOwnData } from '../../lib/activity';
 import { 
@@ -15,6 +15,9 @@ import {
 } from 'lucide-react';
 import { LocationPrivacy } from '../../types';
 import { notify, askConfirm, askText } from '../common/Feedback';
+import { VerificacaoIdadeModal } from './VerificacaoIdadeModal';
+import { minhaVerificacao } from '../../lib/verificacaoIdade';
+import { textoDoStatus, type SituacaoIdade } from '../../lib/idade';
 
 export const SettingsView: React.FC = () => {
   const { 
@@ -32,6 +35,10 @@ export const SettingsView: React.FC = () => {
 
   const [exporting, setExporting] = useState(false);
   const [locationBusy, setLocationBusy] = useState(false);
+  const [idade, setIdade] = useState<SituacaoIdade | null | undefined>(undefined);
+  const [verificando, setVerificando] = useState(false);
+  const carregarIdade = () => { minhaVerificacao().then(setIdade); };
+  useEffect(carregarIdade, []);
 
   const handleExportDataLGPD = async () => {
     setExporting(true);
@@ -87,6 +94,23 @@ export const SettingsView: React.FC = () => {
             <span className="block text-xs text-zinc-400">Push no celular e no computador, silenciar, horário silencioso e aparelhos conectados.</span>
           </span>
         </button>
+
+        {/* Verificação de idade (só para a videochamada) */}
+        <div className="p-5 bg-painel border border-purple-900/30 rounded-3xl flex items-center gap-4">
+          <span className="w-11 h-11 rounded-2xl bg-white/[0.06] flex items-center justify-center shrink-0">
+            <ShieldCheck className={`w-5 h-5 ${idade?.status === 'aprovada' ? 'text-emerald-400' : 'text-fuchsia-300'}`} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-bold text-white">Verificação de idade</span>
+            <span className="block text-xs text-zinc-400">{idade === undefined ? 'Carregando…' : <><span className="font-semibold text-zinc-200">{textoDoStatus(idade).titulo}.</span> {textoDoStatus(idade).texto}</>}</span>
+          </span>
+          {idade !== undefined && (!idade || idade.status === 'recusada' || idade.status === 'expirada') && (
+            <button type="button" onClick={() => setVerificando(true)} className="h-9 px-4 rounded-xl text-[13px] font-semibold text-white fundo-neon shrink-0 cursor-pointer">
+              {idade ? 'Enviar de novo' : 'Verificar'}
+            </button>
+          )}
+        </div>
+        {verificando && <VerificacaoIdadeModal onClose={() => setVerificando(false)} onEnviado={carregarIdade} />}
 
         {/* Section 1: Location & Discretion */}
         <div className="p-6 bg-painel border border-purple-900/30 rounded-3xl shadow-xl space-y-4">

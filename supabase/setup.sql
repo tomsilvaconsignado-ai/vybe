@@ -6912,3 +6912,225 @@ BEGIN
   END;
 END;
 $$;
+
+-- =====================================================================
+-- 31. Verificação de idade (exigida só para a videochamada)
+-- =====================================================================
+-- A pessoa envia foto do documento + selfie segurando o documento (pasta própria num bucket privado).
+-- Só o superadmin (com MFA) abre as imagens e decide, informando a data de nascimento do documento.
+-- Ao decidir, as imagens são apagadas (pelo painel e, de reserva, por uma limpeza diária); fica só o
+-- registro "verificada em tal data, por quem". Nenhum número de documento é guardado.
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES ('verificacao-idade', 'verificacao-idade', false, 8388608, ARRAY['image/jpeg', 'image/png', 'image/webp'])
+ON CONFLICT (id) DO UPDATE SET public = false, file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
+
+CREATE TABLE IF NOT EXISTS public.idade_verificacoes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  status VARCHAR(20) NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente', 'aprovada', 'recusada', 'expirada')),
+  doc_path TEXT NOT NULL,
+  selfie_path TEXT NOT NULL,
+  triagem JSONB NOT NULL DEFAULT '{}',          -- checagem automática no aparelho (só uma dica para quem analisa)
+  consentimento_em TIMESTAMPTZ NOT NULL,
+  motivo TEXT,
+  analisado_por UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  analisado_em TIMESTAMPTZ,
+  imagens_apagadas_em TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_idade_pendente ON public.idade_verificacoes(user_id) WHERE status = 'pendente';
+CREATE INDEX IF NOT EXISTS idx_idade_user ON public.idade_verificacoes(user_id, created_at DESC);
+ALTER TABLE public.idade_verificacoes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.idade_verificacoes FROM anon, authenticated;
+GRANT SELECT ON public.idade_verificacoes TO authenticated;
+DROP POLICY IF EXISTS "idade_select" ON public.idade_verificacoes;
+CREATE POLICY "idade_select" ON public.idade_verificacoes FOR SELECT TO authenticated
+  USING (user_id = (SELECT auth.uid()) OR public.is_superadmin());
+
+-- Arquivos: cada um envia só para a própria pasta; só o superadmin abre e apaga
+DROP POLICY IF EXISTS "vybe_idade_insert" ON storage.objects;
+DROP POLICY IF EXISTS "vybe_idade_read" ON storage.objects;
+DROP POLICY IF EXISTS "vybe_idade_delete" ON storage.objects;
+CREATE POLICY "vybe_idade_insert" ON storage.objects FOR INSERT TO authenticated
+  WITH CHECK (bucket_id = 'verificacao-idade' AND (storage.foldername(name))[1] = (SELECT auth.uid())::text);
+CREATE POLICY "vybe_idade_read" ON storage.objects FOR SELECT TO authenticated
+  USING (bucket_id = 'verificacao-idade' AND public.is_superadmin());
+CREATE POLICY "vybe_idade_delete" ON storage.objects FOR DELETE TO authenticated
+  USING (bucket_id = 'verificacao-idade' AND public.is_superadmin());
+
+-- Liberado para videochamada? (uso interno: as funções da chamada consultam; membros não)
+CREATE OR REPLACE FUNCTION public.idade_verificada(p_user UUID)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT EXISTS (SELECT 1 FROM public.idade_verificacoes WHERE user_id = p_user AND status = 'aprovada');
+$$;
+REVOKE EXECUTE ON FUNCTION public.idade_verificada(UUID) FROM PUBLIC, anon, authenticated;
+
+-- Situação do meu pedido mais recente
+CREATE OR REPLACE FUNCTION public.minha_verificacao_idade()
+RETURNS TABLE (status TEXT, motivo TEXT, enviado_em TIMESTAMPTZ, analisado_em TIMESTAMPTZ)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT v.status::text, v.motivo, v.created_at, v.analisado_em
+  FROM public.idade_verificacoes v
+  WHERE v.user_id = auth.uid()
+  ORDER BY (v.status = 'aprovada') DESC, v.created_at DESC
+  LIMIT 1;
+$$;
+REVOKE EXECUTE ON FUNCTION public.minha_verificacao_idade() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.minha_verificacao_idade() TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.idade_verificacao_enviar(p_doc TEXT, p_selfie TEXT, p_triagem JSONB, p_consentimento BOOLEAN)
+RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  eu UUID := auth.uid();
+  novo UUID;
+BEGIN
+  IF eu IS NULL THEN RAISE EXCEPTION 'Entre na sua conta.'; END IF;
+  IF NOT coalesce(p_consentimento, false) THEN
+    RAISE EXCEPTION 'É preciso autorizar o uso das imagens para verificar sua idade.';
+  END IF;
+  IF NOT public.can_interact() THEN RAISE EXCEPTION 'Sua conta não pode enviar pedidos agora.'; END IF;
+  IF public.idade_verificada(eu) THEN RAISE EXCEPTION 'Sua idade já foi verificada.'; END IF;
+  IF EXISTS (SELECT 1 FROM public.idade_verificacoes WHERE user_id = eu AND status = 'pendente') THEN
+    RAISE EXCEPTION 'Você já tem um pedido em análise.';
+  END IF;
+  IF (SELECT count(*) FROM public.idade_verificacoes WHERE user_id = eu AND created_at > now() - INTERVAL '24 hours') >= 3 THEN
+    RAISE EXCEPTION 'Você chegou ao limite de 3 pedidos por dia. Tente de novo amanhã.';
+  END IF;
+  IF p_doc IS NULL OR p_selfie IS NULL OR p_doc = p_selfie
+     OR split_part(p_doc, '/', 1) <> eu::text OR split_part(p_selfie, '/', 1) <> eu::text
+     OR (SELECT count(*) FROM storage.objects WHERE bucket_id = 'verificacao-idade' AND name IN (p_doc, p_selfie)) <> 2 THEN
+    RAISE EXCEPTION 'Envie as duas fotos antes de concluir.';
+  END IF;
+  IF length(coalesce(p_triagem, '{}'::jsonb)::text) > 2000 THEN RAISE EXCEPTION 'Dados inválidos.'; END IF;
+  INSERT INTO public.idade_verificacoes (user_id, doc_path, selfie_path, triagem, consentimento_em)
+  VALUES (eu, p_doc, p_selfie, coalesce(p_triagem, '{}'::jsonb), now())
+  RETURNING id INTO novo;
+  RETURN novo;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.idade_verificacao_enviar(TEXT, TEXT, JSONB, BOOLEAN) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.idade_verificacao_enviar(TEXT, TEXT, JSONB, BOOLEAN) TO authenticated;
+
+-- Painel: pedidos em análise (só superadmin com MFA)
+CREATE OR REPLACE FUNCTION public.admin_idade_pendentes()
+RETURNS TABLE (id UUID, user_id UUID, username TEXT, display_name TEXT, avatar_url TEXT, nascimento_cadastro DATE,
+               doc_path TEXT, selfie_path TEXT, triagem JSONB, enviado_em TIMESTAMPTZ, tentativas INTEGER)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF NOT public.is_superadmin() THEN RAISE EXCEPTION 'Somente o superadmin analisa a verificação de idade.'; END IF;
+  RETURN QUERY
+    SELECT v.id, v.user_id, p.username::text, p.display_name::text, p.avatar_url, pp.birthdate,
+           v.doc_path, v.selfie_path, v.triagem, v.created_at,
+           (SELECT count(*)::int FROM public.idade_verificacoes x WHERE x.user_id = v.user_id)
+    FROM public.idade_verificacoes v
+    JOIN public.profiles p ON p.id = v.user_id
+    LEFT JOIN public.profile_private pp ON pp.user_id = v.user_id
+    WHERE v.status = 'pendente'
+    ORDER BY v.created_at;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.admin_idade_pendentes() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_idade_pendentes() TO authenticated;
+
+-- Decide o pedido. Aprovar exige a data de nascimento do documento (18 anos ou mais).
+-- Devolve os arquivos para o painel apagar na hora.
+CREATE OR REPLACE FUNCTION public.admin_idade_decidir(p_id UUID, p_aprovar BOOLEAN, p_nascimento DATE, p_motivo TEXT)
+RETURNS TABLE (doc_path TEXT, selfie_path TEXT)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v public.idade_verificacoes;
+BEGIN
+  IF NOT public.is_superadmin() THEN RAISE EXCEPTION 'Somente o superadmin analisa a verificação de idade.'; END IF;
+  SELECT * INTO v FROM public.idade_verificacoes WHERE id = p_id FOR UPDATE;
+  IF v.id IS NULL OR v.status <> 'pendente' THEN RAISE EXCEPTION 'Este pedido não está mais em análise.'; END IF;
+  IF p_aprovar THEN
+    IF p_nascimento IS NULL THEN RAISE EXCEPTION 'Informe a data de nascimento que aparece no documento.'; END IF;
+    IF p_nascimento > (current_date - INTERVAL '18 years')::date THEN
+      RAISE EXCEPTION 'Pelo documento, a pessoa tem menos de 18 anos. Recuse o pedido.';
+    END IF;
+  ELSIF length(trim(coalesce(p_motivo, ''))) < 3 THEN
+    RAISE EXCEPTION 'Escreva o motivo da recusa (a pessoa vai ler).';
+  END IF;
+
+  UPDATE public.idade_verificacoes
+     SET status = CASE WHEN p_aprovar THEN 'aprovada' ELSE 'recusada' END,
+         motivo = CASE WHEN p_aprovar THEN NULL ELSE trim(p_motivo) END,
+         analisado_por = auth.uid(), analisado_em = now()
+   WHERE id = p_id;
+  PERFORM public.admin_log(CASE WHEN p_aprovar THEN 'AGE_VERIFICATION_APPROVE' ELSE 'AGE_VERIFICATION_REJECT' END,
+    v.user_id::text, 'profile', CASE WHEN p_aprovar THEN 'documento conferido' ELSE trim(p_motivo) END);
+  INSERT INTO public.notifications (user_id, actor_id, type, title, message, reference_id)
+  VALUES (v.user_id, NULL, 'system_safety',
+          CASE WHEN p_aprovar THEN 'Idade verificada' ELSE 'Verificação de idade recusada' END,
+          CASE WHEN p_aprovar THEN 'Pronto! Sua idade foi verificada e a videochamada está liberada. Suas fotos foram apagadas.'
+               ELSE 'Não conseguimos confirmar sua idade: ' || trim(p_motivo) || '. Você pode enviar de novo.' END,
+          NULL);
+  RETURN QUERY SELECT v.doc_path, v.selfie_path;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.admin_idade_decidir(UUID, BOOLEAN, DATE, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_idade_decidir(UUID, BOOLEAN, DATE, TEXT) TO authenticated;
+
+-- O painel apagou as imagens: registra
+CREATE OR REPLACE FUNCTION public.admin_idade_imagens_apagadas(p_id UUID)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF NOT public.is_superadmin() THEN RAISE EXCEPTION 'Somente o superadmin.'; END IF;
+  UPDATE public.idade_verificacoes SET imagens_apagadas_em = now()
+   WHERE id = p_id AND status <> 'pendente' AND imagens_apagadas_em IS NULL;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.admin_idade_imagens_apagadas(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_idade_imagens_apagadas(UUID) TO authenticated;
+
+-- Limpeza diária (Edge Function limpar-verificacoes, com a chave de serviço): imagens de pedidos
+-- já decididos que ficaram para trás e de pedidos esquecidos há mais de 30 dias (que expiram)
+CREATE OR REPLACE FUNCTION public.idade_para_apagar(p_limit INTEGER)
+RETURNS TABLE (id UUID, doc_path TEXT, selfie_path TEXT)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT v.id, v.doc_path, v.selfie_path FROM public.idade_verificacoes v
+  WHERE v.imagens_apagadas_em IS NULL
+    AND (v.status <> 'pendente' OR v.created_at < now() - INTERVAL '30 days')
+  ORDER BY v.created_at
+  LIMIT greatest(least(coalesce(p_limit, 100), 500), 0);
+$$;
+
+CREATE OR REPLACE FUNCTION public.idade_marcar_apagadas(p_ids UUID[])
+RETURNS VOID LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+  UPDATE public.idade_verificacoes
+     SET imagens_apagadas_em = now(),
+         status = CASE WHEN status = 'pendente' THEN 'expirada' ELSE status END
+   WHERE id = ANY(p_ids) AND imagens_apagadas_em IS NULL;
+$$;
+REVOKE ALL ON FUNCTION public.idade_para_apagar(INTEGER), public.idade_marcar_apagadas(UUID[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.idade_para_apagar(INTEGER), public.idade_marcar_apagadas(UUID[]) TO service_role;
+
+-- Acorda a limpeza (mesmo esquema do aviso de mensagens: URL em app_settings, segredo no Vault)
+CREATE OR REPLACE FUNCTION public.idade_limpeza_disparar() RETURNS VOID
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE url TEXT; segredo TEXT;
+BEGIN
+  IF to_regprocedure('net.http_post(text,jsonb,jsonb,jsonb,integer)') IS NULL THEN RETURN; END IF;
+  SELECT value INTO url FROM public.app_settings WHERE key = 'idade.limpeza_url';
+  IF url IS NULL THEN RETURN; END IF;
+  BEGIN
+    EXECUTE 'SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = $1' INTO segredo USING 'vybelog_avisos_secret';
+  EXCEPTION WHEN OTHERS THEN segredo := NULL;
+  END;
+  IF segredo IS NULL THEN RETURN; END IF;
+  EXECUTE 'SELECT net.http_post(url := $1, body := $2, headers := $3, timeout_milliseconds := 60000)'
+    USING url, '{}'::jsonb, jsonb_build_object('Content-Type', 'application/json', 'x-avisos-secret', segredo);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.idade_limpeza_disparar() FROM PUBLIC, anon, authenticated;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pg_cron') THEN
+    CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
+    PERFORM cron.schedule('vybelog-limpeza-verificacao-idade', '30 6 * * *', 'SELECT public.idade_limpeza_disparar()');
+  END IF;
+EXCEPTION WHEN OTHERS THEN
+  RAISE NOTICE 'Agendamento da limpeza da verificação de idade não criado: %', SQLERRM;
+END $$;

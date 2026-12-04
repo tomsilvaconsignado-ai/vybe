@@ -9,8 +9,10 @@ import { AdminCrescimentoTab } from './AdminCrescimentoTab';
 import { AdminConversationsTab } from './AdminConversationsTab';
 import { AdminPublicacoesTab } from './AdminPublicacoesTab';
 import { AdminAvaliacoesTab } from './AdminAvaliacoesTab';
+import { AdminIdadeTab } from './AdminIdadeTab';
 import { AdminImageViewerHost, AdminThumb } from './AdminImageViewer';
 import {
+  IdCard,
   ShieldCheck,
   Users,
   AlertTriangle,
@@ -70,7 +72,7 @@ export const AdminPortal: React.FC = () => {
     adminMfaVerified
   } = useApp();
 
-  const [activeAdminTab, setActiveAdminTab] = useEstadoSalvo<'dashboard' | 'users' | 'reports' | 'media' | 'posts' | 'conversations' | 'events' | 'ads' | 'broadcasts' | 'ratings' | 'growth' | 'audit'>('admin.aba', 'dashboard');
+  const [activeAdminTab, setActiveAdminTab] = useEstadoSalvo<'dashboard' | 'users' | 'reports' | 'media' | 'posts' | 'conversations' | 'events' | 'ads' | 'broadcasts' | 'ratings' | 'growth' | 'idade' | 'audit'>('admin.aba', 'dashboard');
 
   // Modals state
   const [inspectingUser, setInspectingUser] = useState<AdminUserRecord | null>(null);
@@ -122,7 +124,7 @@ export const AdminPortal: React.FC = () => {
     { id: 'broadcasts', label: 'Comunicados', icon: Send },
     { id: 'ratings', label: 'Avaliações', icon: Star },
     { id: 'growth', label: 'Crescimento', icon: Rocket },
-    ...(adminRole === 'superadmin' ? [{ id: 'conversations' as Aba, label: 'Conversas', icon: MessagesSquare }] : []),
+    ...(adminRole === 'superadmin' ? [{ id: 'conversations' as Aba, label: 'Conversas', icon: MessagesSquare }, { id: 'idade' as Aba, label: 'Idade', icon: IdCard }] : []),
     { id: 'audit', label: 'Auditoria', icon: FileText },
   ];
   // atalhos da visão geral: abrem a aba já filtrada
@@ -733,6 +735,7 @@ export const AdminPortal: React.FC = () => {
       {activeAdminTab === 'ratings' && <AdminAvaliacoesTab />}
       {activeAdminTab === 'growth' && <AdminCrescimentoTab />}
       {activeAdminTab === 'conversations' && <AdminConversationsTab />}
+      {activeAdminTab === 'idade' && adminRole === 'superadmin' && <AdminIdadeTab />}
 
       {activeAdminTab === 'audit' && (
         <div className="bg-painel border border-purple-900/30 rounded-3xl p-4 sm:p-5 space-y-4">

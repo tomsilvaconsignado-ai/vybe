@@ -69,7 +69,7 @@ export function translateAuthError(message: string | undefined | null): string {
 // Todo envio passa por aqui: remove GPS/EXIF das fotos antes de sair do aparelho.
 // Os caminhos já são únicos (UUID ou data), então não é preciso sobrescrever arquivos.
 // semMetadados: a imagem já foi redesenhada no app (ex.: enquadramento 9:16), não há EXIF a remover
-export async function uploadToBucket(bucket: 'public-media' | 'private-vaults', path: string, file: File, semMetadados = false): Promise<Error | null> {
+export async function uploadToBucket(bucket: 'public-media' | 'private-vaults' | 'verificacao-idade', path: string, file: File, semMetadados = false): Promise<Error | null> {
   let clean: File;
   try {
     clean = semMetadados ? file : await stripImageMetadata(file);

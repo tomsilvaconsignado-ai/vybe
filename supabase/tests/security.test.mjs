@@ -1444,5 +1444,104 @@ console.log('\nRepost, story com publicação, marcação, reações e comentár
   await expectFail('comentar em story expirado', u.fa, `INSERT INTO story_comments (story_id, user_id, content) VALUES ($1, $2, 'oi')`, [sid, u.fa]);
 }
 
+console.log('\nVerificação de idade (videochamada)');
+{
+  const u = { ana: '00000000-0000-0000-0000-0000000000b1', beto: '00000000-0000-0000-0000-0000000000b2' };
+  await db.query(`INSERT INTO auth.users VALUES ($1,'ana@x.com',$2,now())`, [u.ana, meta('anaverif', { birthdate: '1995-05-10' })]);
+  await db.query(`INSERT INTO auth.users VALUES ($1,'beto@x.com',$2,now())`, [u.beto, meta('betoverif')]);
+  const up = (uid, nome) => as(uid, `INSERT INTO storage.objects (bucket_id, name, owner) VALUES ('verificacao-idade', $1, $2)`, [nome, uid]);
+  const docA = u.ana + '/1-doc.jpg', selA = u.ana + '/1-selfie.jpg';
+  const enviar = (uid, doc, sel, cons = true) => as(uid, `SELECT public.idade_verificacao_enviar($1, $2, '{"rostoDoc":true}'::jsonb, $3) AS id`, [doc, sel, cons]);
+
+  await expectOk('Ana envia o documento para a própria pasta', u.ana, `INSERT INTO storage.objects (bucket_id, name, owner) VALUES ('verificacao-idade', $1, $2)`, [docA, u.ana]);
+  await expectOk('Ana envia a selfie', u.ana, `INSERT INTO storage.objects (bucket_id, name, owner) VALUES ('verificacao-idade', $1, $2)`, [selA, u.ana]);
+  await expectFail('Beto não envia arquivo para a pasta da Ana', u.beto, `INSERT INTO storage.objects (bucket_id, name, owner) VALUES ('verificacao-idade', $1, $2)`, [u.ana + '/x.jpg', u.beto]);
+  r = await as(u.beto, `SELECT name FROM storage.objects WHERE bucket_id = 'verificacao-idade'`);
+  r.rows.length === 0 ? ok('membros não listam nem abrem documentos') : bad('documentos expostos: ' + r.rows.length);
+  r = await as(u.ana, `SELECT name FROM storage.objects WHERE bucket_id = 'verificacao-idade'`);
+  r.rows.length === 0 ? ok('nem a dona reabre o documento depois de enviar') : bad('dona lê documentos');
+
+  await expectFail('pedido sem consentimento', u.ana, `SELECT public.idade_verificacao_enviar($1, $2, '{}'::jsonb, false)`, [docA, selA]);
+  await expectFail('pedido com arquivo que não existe', u.ana, `SELECT public.idade_verificacao_enviar($1, $2, '{}'::jsonb, true)`, [docA, u.ana + '/nao-existe.jpg']);
+  await expectFail('Beto usa os arquivos da Ana', u.beto, `SELECT public.idade_verificacao_enviar($1, $2, '{}'::jsonb, true)`, [docA, selA]);
+  await expectFail('mesmo arquivo como documento e selfie', u.ana, `SELECT public.idade_verificacao_enviar($1, $1, '{}'::jsonb, true)`, [docA]);
+  r = await expectOk('Ana envia o pedido', u.ana, `SELECT public.idade_verificacao_enviar($1, $2, '{"rostoDoc":true}'::jsonb, true) AS id`, [docA, selA]);
+  const pedidoAna = r?.rows[0].id;
+  await expectFail('segundo pedido enquanto o primeiro está em análise', u.ana, `SELECT public.idade_verificacao_enviar($1, $2, '{}'::jsonb, true)`, [docA, selA]);
+  r = await as(u.ana, `SELECT * FROM public.minha_verificacao_idade()`);
+  r.rows[0]?.status === 'pendente' ? ok('Ana vê o pedido em análise') : bad('status da Ana: ' + JSON.stringify(r.rows));
+  r = await as(u.beto, `SELECT * FROM public.idade_verificacoes`);
+  r.rows.length === 0 ? ok('Beto não vê o pedido da Ana') : bad('pedido alheio exposto');
+  await expectFail('membro não grava direto na tabela', u.ana, `INSERT INTO idade_verificacoes (user_id, doc_path, selfie_path, consentimento_em) VALUES ($1, 'a', 'b', now())`, [u.ana]);
+  await expectFail('membro não se aprova', u.ana, `UPDATE idade_verificacoes SET status = 'aprovada' WHERE user_id = $1`, [u.ana]);
+  r = await db.query(`SELECT status FROM idade_verificacoes WHERE id = $1`, [pedidoAna]);
+  r.rows[0].status === 'pendente' ? ok('pedido continua pendente') : bad('membro se aprovou');
+
+  // análise: só o superadmin com MFA
+  await expectFail('moderador não lista pedidos', ids.mod, `SELECT * FROM public.admin_idade_pendentes()`, [], 'aal2');
+  await expectFail('superadmin sem MFA não lista pedidos', ids.admin, `SELECT * FROM public.admin_idade_pendentes()`, [], 'aal1');
+  await expectFail('membro não lista pedidos', u.beto, `SELECT * FROM public.admin_idade_pendentes()`);
+  r = await expectOk('superadmin lista pedidos', ids.admin, `SELECT * FROM public.admin_idade_pendentes()`, [], 'aal2');
+  const linha = r?.rows.find((x) => x.id === pedidoAna);
+  linha && linha.username === 'anaverif' && String(linha.nascimento_cadastro).length > 0 && linha.doc_path === docA ? ok('pedido traz perfil, data do cadastro e arquivos') : bad('pedido: ' + JSON.stringify(linha));
+  r = await as(ids.admin, `SELECT name FROM storage.objects WHERE bucket_id = 'verificacao-idade' AND name = $1`, [docA], 'aal2');
+  r.rows.length === 1 ? ok('superadmin abre o documento') : bad('superadmin não abre o documento');
+  r = await as(ids.mod, `SELECT name FROM storage.objects WHERE bucket_id = 'verificacao-idade'`, [], 'aal2');
+  r.rows.length === 0 ? ok('moderador não vê documentos') : bad('moderador vê documentos');
+
+  const menor = new Date(); menor.setFullYear(menor.getFullYear() - 17);
+  await expectFail('aprovar com data de menor de 18', ids.admin, `SELECT * FROM public.admin_idade_decidir($1, true, $2::date, NULL)`, [pedidoAna, menor.toISOString().slice(0, 10)], 'aal2');
+  await expectFail('aprovar sem a data do documento', ids.admin, `SELECT * FROM public.admin_idade_decidir($1, true, NULL, NULL)`, [pedidoAna], 'aal2');
+  await expectFail('moderador não decide', ids.mod, `SELECT * FROM public.admin_idade_decidir($1, true, '1995-05-10', NULL)`, [pedidoAna], 'aal2');
+  r = await expectOk('superadmin aprova', ids.admin, `SELECT * FROM public.admin_idade_decidir($1, true, '1995-05-10', NULL)`, [pedidoAna], 'aal2');
+  r?.rows[0]?.doc_path === docA && r?.rows[0]?.selfie_path === selA ? ok('decisão devolve os arquivos para apagar') : bad('decisão: ' + JSON.stringify(r?.rows));
+  r = await db.query(`SELECT public.idade_verificada($1) AS v`, [u.ana]);
+  r.rows[0].v === true ? ok('Ana fica liberada para videochamada') : bad('Ana não liberada');
+  r = await db.query(`SELECT count(*)::int n FROM notifications WHERE user_id = $1 AND title ILIKE '%idade%'`, [u.ana]);
+  r.rows[0].n === 1 ? ok('Ana é avisada da aprovação') : bad('avisos à Ana: ' + r.rows[0].n);
+  r = await db.query(`SELECT count(*)::int n FROM admin_audit_logs WHERE action LIKE 'AGE_VERIFICATION_%' AND target_id = $1`, [u.ana]);
+  r.rows[0].n === 1 ? ok('aprovação fica na auditoria') : bad('auditoria: ' + r.rows[0].n);
+  await expectFail('decidir de novo um pedido já decidido', ids.admin, `SELECT * FROM public.admin_idade_decidir($1, false, NULL, 'teste')`, [pedidoAna], 'aal2');
+  await expectFail('quem já foi verificada não envia outro pedido', u.ana, `SELECT public.idade_verificacao_enviar($1, $2, '{}'::jsonb, true)`, [docA, selA]);
+  await expectFail('membro não consulta a verificação de outros', u.beto, `SELECT public.idade_verificada($1)`, [u.ana]);
+
+  // recusa e limite de tentativas
+  let pedidos = 0;
+  for (let i = 1; i <= 3; i++) {
+    await up(u.beto, `${u.beto}/${i}-doc.jpg`); await up(u.beto, `${u.beto}/${i}-selfie.jpg`);
+    r = await expectOk(`Beto envia o pedido ${i}`, u.beto, `SELECT public.idade_verificacao_enviar($1, $2, '{}'::jsonb, true) AS id`, [`${u.beto}/${i}-doc.jpg`, `${u.beto}/${i}-selfie.jpg`]);
+    if (i === 1) await expectFail('recusar sem motivo', ids.admin, `SELECT * FROM public.admin_idade_decidir($1, false, NULL, '')`, [r?.rows[0].id], 'aal2');
+    if (r) { await expectOk(`superadmin recusa o pedido ${i}`, ids.admin, `SELECT * FROM public.admin_idade_decidir($1, false, NULL, 'documento ilegível')`, [r.rows[0].id], 'aal2'); pedidos++; }
+  }
+  await up(u.beto, `${u.beto}/4-doc.jpg`); await up(u.beto, `${u.beto}/4-selfie.jpg`);
+  await expectFail('no máximo 3 pedidos por dia', u.beto, `SELECT public.idade_verificacao_enviar($1, $2, '{}'::jsonb, true)`, [`${u.beto}/4-doc.jpg`, `${u.beto}/4-selfie.jpg`]);
+  r = await as(u.beto, `SELECT * FROM public.minha_verificacao_idade()`);
+  r.rows[0]?.status === 'recusada' && r.rows[0]?.motivo === 'documento ilegível' ? ok('Beto vê a recusa e o motivo') : bad('status do Beto: ' + JSON.stringify(r.rows));
+  r = await db.query(`SELECT public.idade_verificada($1) AS v`, [u.beto]);
+  r.rows[0].v === false ? ok('recusado continua sem videochamada') : bad('recusado liberado');
+
+  // limpeza das imagens
+  await expectFail('membro não pede a lista de imagens para apagar', u.beto, `SELECT * FROM public.idade_para_apagar(100)`);
+  r = await db.query(`SELECT * FROM public.idade_para_apagar(100)`);
+  r.rows.length === 4 ? ok('decididos entram na limpeza das imagens') : bad('para apagar: ' + r.rows.length);
+  await db.query(`SELECT public.idade_marcar_apagadas($1::uuid[])`, [[r.rows[0].id]]);
+  r = await db.query(`SELECT * FROM public.idade_para_apagar(100)`);
+  r.rows.length === 3 ? ok('marcado como apagado sai da limpeza') : bad('depois de marcar: ' + r.rows.length);
+  await expectOk('superadmin marca as imagens que apagou', ids.admin, `SELECT public.admin_idade_imagens_apagadas($1)`, [pedidoAna], 'aal2');
+  r = await db.query(`SELECT imagens_apagadas_em IS NOT NULL AS ok FROM idade_verificacoes WHERE id = $1`, [pedidoAna]);
+  r.rows[0].ok ? ok('registro guarda quando as imagens foram apagadas') : bad('sem data de apagamento');
+  // pedido esquecido há mais de 30 dias também é limpo (e expira)
+  await db.query(`DELETE FROM idade_verificacoes WHERE user_id = $1`, [u.beto]);
+  await up(u.beto, `${u.beto}/9-doc.jpg`); await up(u.beto, `${u.beto}/9-selfie.jpg`);
+  r = await expectOk('Beto envia de novo (pedido antigo)', u.beto, `SELECT public.idade_verificacao_enviar($1, $2, '{}'::jsonb, true) AS id`, [`${u.beto}/9-doc.jpg`, `${u.beto}/9-selfie.jpg`]);
+  const velho = r?.rows[0].id;
+  await db.query(`UPDATE idade_verificacoes SET created_at = now() - interval '31 days' WHERE id = $1`, [velho]);
+  r = await db.query(`SELECT id FROM public.idade_para_apagar(100) WHERE id = $1`, [velho]);
+  r.rows.length === 1 ? ok('pedido esquecido há 30 dias entra na limpeza') : bad('pedido velho fora da limpeza');
+  await db.query(`SELECT public.idade_marcar_apagadas($1::uuid[])`, [[velho]]);
+  r = await db.query(`SELECT status FROM idade_verificacoes WHERE id = $1`, [velho]);
+  r.rows[0].status === 'expirada' ? ok('pedido esquecido expira') : bad('status do velho: ' + r.rows[0].status);
+}
+
 console.log(failures ? `\n${failures} FALHA(S)` : '\nTodos os testes passaram');
 process.exit(failures ? 1 : 0);
