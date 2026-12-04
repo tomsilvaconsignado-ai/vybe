@@ -1543,5 +1543,99 @@ console.log('\nVerificação de idade (videochamada)');
   r.rows[0].status === 'expirada' ? ok('pedido esquecido expira') : bad('status do velho: ' + r.rows[0].status);
 }
 
+console.log('\nVideochamada entre conexões');
+{
+  const u = {
+    carla: '00000000-0000-0000-0000-00000000ca01', davi: '00000000-0000-0000-0000-00000000ca02',
+    eva: '00000000-0000-0000-0000-00000000ca03', fabio: '00000000-0000-0000-0000-00000000ca04'
+  };
+  for (const [k, id] of Object.entries(u)) await db.query(`INSERT INTO auth.users VALUES ($1,$2,$3,now())`, [id, k + '@x.com', meta(k + 'call')]);
+  for (const id of [u.carla, u.davi, u.eva]) {
+    await db.query(`INSERT INTO idade_verificacoes (user_id, status, doc_path, selfie_path, consentimento_em, imagens_apagadas_em) VALUES ($1, 'aprovada', 'x', 'y', now(), now())`, [id]);
+  }
+  await db.query(`INSERT INTO connections (requester_id, addressee_id, status) VALUES ($1,$2,'accepted'), ($1,$3,'accepted')`, [u.carla, u.davi, u.fabio]);
+
+  r = await as(u.carla, `SELECT public.posso_videochamar($1) AS m`, [u.davi]);
+  r.rows[0].m === null ? ok('Carla pode chamar Davi (conexão, ambos verificados)') : bad('posso_videochamar: ' + r.rows[0].m);
+  r = await as(u.carla, `SELECT public.posso_videochamar($1) AS m`, [u.eva]);
+  r.rows[0].m ? ok('sem conexão: explica o motivo') : bad('Eva liberada sem conexão');
+  r = await as(u.carla, `SELECT public.posso_videochamar($1) AS m`, [u.fabio]);
+  /idade/i.test(r.rows[0].m ?? '') ? ok('conexão sem idade verificada: explica o motivo') : bad('motivo Fabio: ' + r.rows[0].m);
+
+  await expectFail('chamar quem não é conexão', u.carla, `SELECT public.chamada_iniciar($1)`, [u.eva]);
+  await expectFail('chamar conexão sem idade verificada', u.carla, `SELECT public.chamada_iniciar($1)`, [u.fabio]);
+  await expectFail('quem não verificou a idade não chama', u.fabio, `SELECT public.chamada_iniciar($1)`, [u.carla]);
+  await expectFail('chamar a si mesma', u.carla, `SELECT public.chamada_iniciar($1)`, [u.carla]);
+  await expectFail('membro não cria chamada direto na tabela', u.carla, `INSERT INTO chamadas (caller_id, callee_id) VALUES ($1, $2)`, [u.carla, u.davi]);
+
+  r = await expectOk('Carla chama Davi', u.carla, `SELECT public.chamada_iniciar($1) AS id`, [u.davi]);
+  const c1 = r?.rows[0].id;
+  r = await as(u.davi, `SELECT status FROM chamadas WHERE id = $1`, [c1]);
+  r.rows[0]?.status === 'chamando' ? ok('Davi vê a chamada tocando') : bad('Davi: ' + JSON.stringify(r.rows));
+  r = await as(u.eva, `SELECT * FROM chamadas`);
+  r.rows.length === 0 ? ok('Eva não vê a chamada dos outros') : bad('chamada exposta');
+  await expectFail('segunda chamada enquanto a primeira toca', u.carla, `SELECT public.chamada_iniciar($1)`, [u.davi]);
+  await expectFail('Davi não liga de volta durante a chamada', u.davi, `SELECT public.chamada_iniciar($1)`, [u.carla]);
+  await expectFail('membro não muda a chamada direto', u.davi, `UPDATE chamadas SET status = 'aceita' WHERE id = $1`, [c1]);
+
+  // sinais (oferta, resposta, ICE): só os dois, cada um com o próprio nome
+  await expectOk('Carla manda a oferta', u.carla, `INSERT INTO chamada_sinais (chamada_id, de, tipo, dados) VALUES ($1, $2, 'offer', '{"sdp":"v=0"}')`, [c1, u.carla]);
+  await expectFail('Carla não manda sinal em nome do Davi', u.carla, `INSERT INTO chamada_sinais (chamada_id, de, tipo, dados) VALUES ($1, $2, 'ice', '{}')`, [c1, u.davi]);
+  await expectFail('Eva não manda sinal na chamada', u.eva, `INSERT INTO chamada_sinais (chamada_id, de, tipo, dados) VALUES ($1, $2, 'ice', '{}')`, [c1, u.eva]);
+  await expectFail('sinal grande demais', u.carla, `INSERT INTO chamada_sinais (chamada_id, de, tipo, dados) VALUES ($1, $2, 'ice', jsonb_build_object('x', repeat('a', 40000)))`, [c1, u.carla]);
+  r = await as(u.davi, `SELECT tipo FROM chamada_sinais WHERE chamada_id = $1`, [c1]);
+  r.rows.length === 1 && r.rows[0].tipo === 'offer' ? ok('Davi recebe a oferta') : bad('sinais do Davi: ' + JSON.stringify(r.rows));
+  r = await as(u.carla, `SELECT tipo FROM chamada_sinais WHERE chamada_id = $1`, [c1]);
+  r.rows.length === 0 ? ok('Carla não recebe o próprio sinal de volta') : bad('eco de sinal');
+  r = await as(u.eva, `SELECT * FROM chamada_sinais`);
+  r.rows.length === 0 ? ok('Eva não lê sinais alheios') : bad('sinais expostos');
+
+  await expectFail('quem chamou não atende a própria chamada', u.carla, `SELECT public.chamada_responder($1, true)`, [c1]);
+  await expectOk('Davi atende', u.davi, `SELECT public.chamada_responder($1, true)`, [c1]);
+  await expectFail('atender de novo', u.davi, `SELECT public.chamada_responder($1, true)`, [c1]);
+  await expectOk('Davi responde com a resposta', u.davi, `INSERT INTO chamada_sinais (chamada_id, de, tipo, dados) VALUES ($1, $2, 'answer', '{"sdp":"v=0"}')`, [c1, u.davi]);
+  await expectFail('Eva não encerra a chamada dos outros', u.eva, `SELECT public.chamada_encerrar($1)`, [c1]);
+  await expectOk('Carla encerra', u.carla, `SELECT public.chamada_encerrar($1)`, [c1]);
+  r = await db.query(`SELECT status, encerrada_em IS NOT NULL AS fim, (SELECT count(*)::int FROM chamada_sinais WHERE chamada_id = $1) AS sinais FROM chamadas WHERE id = $1`, [c1]);
+  r.rows[0].status === 'encerrada' && r.rows[0].fim && r.rows[0].sinais === 0 ? ok('chamada encerrada e sinais apagados') : bad('fim: ' + JSON.stringify(r.rows[0]));
+  await expectFail('sinal depois do fim', u.carla, `INSERT INTO chamada_sinais (chamada_id, de, tipo, dados) VALUES ($1, $2, 'ice', '{}')`, [c1, u.carla]);
+  await expectOk('encerrar de novo não dá erro', u.davi, `SELECT public.chamada_encerrar($1)`, [c1]);
+
+  // não atendida
+  r = await expectOk('Carla chama de novo', u.carla, `SELECT public.chamada_iniciar($1) AS id`, [u.davi]);
+  const c2 = r?.rows[0].id;
+  await expectOk('Carla desiste antes de atender', u.carla, `SELECT public.chamada_encerrar($1)`, [c2]);
+  r = await db.query(`SELECT status FROM chamadas WHERE id = $1`, [c2]);
+  r.rows[0].status === 'perdida' ? ok('chamada não atendida fica como perdida') : bad('status: ' + r.rows[0].status);
+  r = await db.query(`SELECT count(*)::int n FROM notifications WHERE user_id = $1 AND type = 'video_call_missed'`, [u.davi]);
+  r.rows[0].n === 1 ? ok('Davi é avisado da chamada perdida') : bad('avisos perdida: ' + r.rows[0].n);
+
+  // recusada
+  r = await expectOk('Carla chama outra vez', u.carla, `SELECT public.chamada_iniciar($1) AS id`, [u.davi]);
+  const c3 = r?.rows[0].id;
+  await expectOk('Davi recusa', u.davi, `SELECT public.chamada_responder($1, false)`, [c3]);
+  r = await db.query(`SELECT status FROM chamadas WHERE id = $1`, [c3]);
+  r.rows[0].status === 'recusada' ? ok('chamada recusada') : bad('status: ' + r.rows[0].status);
+
+  // tempo de toque esgotado
+  r = await expectOk('Carla chama mais uma vez', u.carla, `SELECT public.chamada_iniciar($1) AS id`, [u.davi]);
+  const c4 = r?.rows[0].id;
+  await db.query(`UPDATE chamadas SET created_at = now() - interval '2 minutes' WHERE id = $1`, [c4]);
+  await expectFail('atender depois de 1 minuto tocando', u.davi, `SELECT public.chamada_responder($1, true)`, [c4]);
+  await expectOk('chamada esquecida não impede uma nova', u.carla, `SELECT public.chamada_iniciar($1) AS id`, [u.davi]);
+  r = await db.query(`SELECT status FROM chamadas WHERE id = $1`, [c4]);
+  r.rows[0].status === 'perdida' ? ok('chamada esquecida vira perdida') : bad('status esquecida: ' + r.rows[0].status);
+  await db.query(`UPDATE chamadas SET status = 'cancelada', encerrada_em = now() WHERE status IN ('chamando', 'aceita')`);
+
+  // limite de tentativas
+  await db.query(`INSERT INTO chamadas (caller_id, callee_id, status, encerrada_em) SELECT $1, $2, 'perdida', now() FROM generate_series(1, 10)`, [u.carla, u.davi]);
+  await expectFail('no máximo 10 chamadas em 10 minutos', u.carla, `SELECT public.chamada_iniciar($1)`, [u.davi]);
+  await db.query(`DELETE FROM chamadas WHERE caller_id = $1`, [u.carla]);
+
+  // bloqueio
+  await expectOk('Davi bloqueia Carla', u.davi, `SELECT public.block_user($1::uuid)`, [u.carla]);
+  await expectFail('bloqueio impede a chamada', u.carla, `SELECT public.chamada_iniciar($1)`, [u.davi]);
+}
+
 console.log(failures ? `\n${failures} FALHA(S)` : '\nTodos os testes passaram');
 process.exit(failures ? 1 : 0);

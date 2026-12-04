@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../../context/AppContext';
+import { useChamada } from '../chamada/ChamadaProvider';
 import {
   MessageSquare,
   Send,
@@ -22,7 +23,8 @@ import {
   BadgeCheck,
   Camera,
   ChevronDown,
-  Dices
+  Dices,
+  Video as VideoIcon
 } from 'lucide-react';
 import { ChatMessage } from '../../types';
 import { MatchDesejos } from './MatchDesejos';
@@ -176,8 +178,10 @@ export const MessagesView: React.FC = () => {
     loadConversationMessages,
     blockUser,
     isOnline,
-    canSeeActivity
+    canSeeActivity,
+    connections
   } = useApp();
+  const { ligar } = useChamada();
 
   const [inputText, setInputText] = useState('');
   const [activeTab, setActiveTab] = useEstadoSalvo<'chats' | 'requests'>('mensagens.aba', 'chats');
@@ -617,6 +621,17 @@ export const MessagesView: React.FC = () => {
                     aria-label={`Jogar com ${otherParticipant.displayName}`}
                   >
                     <Dices className="w-[18px] h-[18px]" /><span className="hidden sm:inline">Jogar</span>
+                  </button>
+                )}
+                {!activeConv.isPendingRequest && connections.includes(otherParticipant.id) && (
+                  <button
+                    type="button"
+                    onClick={() => ligar({ id: otherParticipant.id, displayName: otherParticipant.displayName, username: otherParticipant.username, avatarUrl: otherParticipant.avatarUrl })}
+                    className="w-10 h-10 rounded-full text-zinc-300 hover:text-white hover:bg-zinc-800 flex items-center justify-center transition-colors cursor-pointer"
+                    title="Videochamada"
+                    aria-label={`Videochamada com ${otherParticipant.displayName}`}
+                  >
+                    <VideoIcon className="w-[19px] h-[19px]" />
                   </button>
                 )}
                 <button

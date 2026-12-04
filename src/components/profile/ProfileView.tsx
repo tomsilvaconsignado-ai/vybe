@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useChamada } from '../chamada/ChamadaProvider';
 import {
   Heart,
   MessageSquare,
@@ -26,7 +27,8 @@ import {
   Ban,
   BadgeCheck,
   Play,
-  Repeat2
+  Repeat2,
+  Video as VideoIcon
 } from 'lucide-react';
 import { EditProfileModal, EditProfileTab } from './EditProfileModal';
 import { AlbumPermissionsModal } from './AlbumPermissionsModal';
@@ -162,6 +164,7 @@ export const ProfileView: React.FC = () => {
 
   const isFollowing = following.includes(profile.id);
   const isConnected = connections.includes(profile.id);
+  const { ligar } = useChamada();
   const compat = !isSelf ? getCompatibility(profile) : null;
   const userPosts = posts.filter(p => p.userId === profile.id);
 
@@ -312,6 +315,11 @@ export const ProfileView: React.FC = () => {
               <button onClick={() => setEditTab('preferences')} className="flex-1 h-9 rounded-lg text-[14px] font-semibold bg-white/[0.09] hover:bg-white/[0.14] text-white flex items-center justify-center gap-2 cursor-pointer transition-colors">
                 <Sliders className="w-4 h-4" />Preferências
               </button>
+              {isConnected && (
+                <button onClick={() => ligar({ id: profile.id, displayName: profile.displayName, username: profile.username, avatarUrl: profile.avatarUrl })} className="w-9 h-9 shrink-0 rounded-lg bg-white/[0.09] hover:bg-white/[0.14] text-white flex items-center justify-center cursor-pointer" title="Videochamada" aria-label={`Videochamada com ${profile.displayName}`}>
+                  <VideoIcon className="w-4 h-4" />
+                </button>
+              )}
               <button onClick={() => compartilharPerfil(profile.id, profile.username)} className="w-9 h-9 shrink-0 rounded-lg bg-white/[0.09] hover:bg-white/[0.14] text-white flex items-center justify-center cursor-pointer" title="Compartilhar perfil" aria-label="Compartilhar perfil">
                 <Share2 className="w-4 h-4" />
               </button>

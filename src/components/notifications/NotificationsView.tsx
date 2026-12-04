@@ -22,7 +22,8 @@ import {
   Flame,
   Dices,
   Repeat2,
-  CircleDashed
+  CircleDashed,
+  PhoneMissed
 } from 'lucide-react';
 
 export const NotificationsView: React.FC = () => {
@@ -70,6 +71,8 @@ export const NotificationsView: React.FC = () => {
       case 'story_reaction':
       case 'story_comment':
         return <CircleDashed className="w-4 h-4 text-fuchsia-400" />;
+      case 'video_call_missed':
+        return <PhoneMissed className="w-4 h-4 text-rose-400" />;
       case 'story_tag':
         return <AtSign className="w-4 h-4 text-fuchsia-400" />;
       case 'group_join_request':

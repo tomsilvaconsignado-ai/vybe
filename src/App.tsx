@@ -10,6 +10,7 @@ import { Sidebar } from './components/layout/Sidebar';
 import { MobileNav } from './components/layout/MobileNav';
 import { AgeGateModal } from './components/layout/AgeGateModal';
 import { ReportModal } from './components/modals/ReportModal';
+import { ChamadaProvider } from './components/chamada/ChamadaProvider';
 import { TermsPrivacyModal } from './components/modals/TermsPrivacyModal';
 import { LandingPage } from './components/auth/LandingPage';
 import { LoginModal } from './components/auth/LoginModal';
@@ -213,7 +214,9 @@ const AppContent: React.FC = () => {
 export default function App() {
   return (
     <AppProvider>
-      <AppContent />
+      <ChamadaProvider>
+        <AppContent />
+      </ChamadaProvider>
       <IntroSplash />
       <FeedbackHost />
       <ServicoIndisponivel />

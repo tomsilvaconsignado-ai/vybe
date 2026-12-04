@@ -7134,3 +7134,185 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
   RAISE NOTICE 'Agendamento da limpeza da verificação de idade não criado: %', SQLERRM;
 END $$;
+
+-- =====================================================================
+-- 32. Videochamada privada entre conexões (aparelho a aparelho)
+-- =====================================================================
+-- O vídeo vai direto de um aparelho para o outro (WebRTC) e nunca passa pelo Supabase nem é gravado.
+-- O banco só guarda quem ligou para quem e quando, e repassa os "sinais" de apresentação entre os dois
+-- aparelhos (oferta, resposta e caminhos de rede), que são apagados quando a chamada termina.
+-- Regras: só entre conexões, os dois com idade verificada, sem bloqueio e uma chamada por vez.
+CREATE TABLE IF NOT EXISTS public.chamadas (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  caller_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  callee_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  status VARCHAR(20) NOT NULL DEFAULT 'chamando'
+    CHECK (status IN ('chamando', 'aceita', 'recusada', 'perdida', 'encerrada', 'cancelada')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  atendida_em TIMESTAMPTZ,
+  encerrada_em TIMESTAMPTZ,
+  CHECK (caller_id <> callee_id)
+);
+CREATE INDEX IF NOT EXISTS idx_chamadas_caller ON public.chamadas(caller_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chamadas_callee ON public.chamadas(callee_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_chamadas_ativas ON public.chamadas(status) WHERE status IN ('chamando', 'aceita');
+ALTER TABLE public.chamadas ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.chamadas FROM anon, authenticated;
+GRANT SELECT ON public.chamadas TO authenticated;
+DROP POLICY IF EXISTS "chamadas_select" ON public.chamadas;
+CREATE POLICY "chamadas_select" ON public.chamadas FOR SELECT TO authenticated
+  USING ((SELECT auth.uid()) IN (caller_id, callee_id));
+
+CREATE TABLE IF NOT EXISTS public.chamada_sinais (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  chamada_id UUID NOT NULL REFERENCES public.chamadas(id) ON DELETE CASCADE,
+  de UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  tipo VARCHAR(10) NOT NULL CHECK (tipo IN ('offer', 'answer', 'ice')),
+  dados JSONB NOT NULL DEFAULT '{}',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (octet_length(dados::text) <= 20000)
+);
+CREATE INDEX IF NOT EXISTS idx_chamada_sinais ON public.chamada_sinais(chamada_id, created_at);
+ALTER TABLE public.chamada_sinais ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.chamada_sinais FROM anon, authenticated;
+GRANT SELECT, INSERT ON public.chamada_sinais TO authenticated;
+DROP POLICY IF EXISTS "chamada_sinais_insert" ON public.chamada_sinais;
+CREATE POLICY "chamada_sinais_insert" ON public.chamada_sinais FOR INSERT TO authenticated
+  WITH CHECK (
+    de = (SELECT auth.uid())
+    AND EXISTS (SELECT 1 FROM public.chamadas c WHERE c.id = chamada_id
+                AND c.status IN ('chamando', 'aceita') AND (SELECT auth.uid()) IN (c.caller_id, c.callee_id))
+  );
+DROP POLICY IF EXISTS "chamada_sinais_select" ON public.chamada_sinais;
+CREATE POLICY "chamada_sinais_select" ON public.chamada_sinais FOR SELECT TO authenticated
+  USING (
+    de <> (SELECT auth.uid())
+    AND EXISTS (SELECT 1 FROM public.chamadas c WHERE c.id = chamada_id AND (SELECT auth.uid()) IN (c.caller_id, c.callee_id))
+  );
+
+-- Chamadas esquecidas: tocando há mais de 1 minuto viram "perdida" (com aviso); em andamento há mais
+-- de 6 horas (aparelho que fechou sem desligar) viram "encerrada".
+CREATE OR REPLACE FUNCTION public.chamadas_fechar_esquecidas(p_user UUID)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE c RECORD;
+BEGIN
+  FOR c IN
+    UPDATE public.chamadas SET status = 'perdida', encerrada_em = now()
+     WHERE status = 'chamando' AND created_at < now() - INTERVAL '1 minute' AND p_user IN (caller_id, callee_id)
+    RETURNING id, caller_id, callee_id
+  LOOP
+    DELETE FROM public.chamada_sinais WHERE chamada_id = c.id;
+    INSERT INTO public.notifications (user_id, actor_id, type, title, message, reference_id)
+    VALUES (c.callee_id, c.caller_id, 'video_call_missed', 'Chamada perdida',
+            coalesce((SELECT display_name FROM public.profiles WHERE id = c.caller_id), 'Alguém') || ' tentou fazer uma videochamada com você.',
+            c.caller_id::text);
+  END LOOP;
+  UPDATE public.chamadas SET status = 'encerrada', encerrada_em = now()
+   WHERE status = 'aceita' AND coalesce(atendida_em, created_at) < now() - INTERVAL '6 hours' AND p_user IN (caller_id, callee_id);
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.chamadas_fechar_esquecidas(UUID) FROM PUBLIC, anon, authenticated;
+
+-- Pode chamar esta pessoa? NULL = pode; senão, o motivo em português para mostrar no botão.
+CREATE OR REPLACE FUNCTION public.posso_videochamar(p_outro UUID)
+RETURNS TEXT LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE eu UUID := auth.uid();
+BEGIN
+  IF eu IS NULL THEN RETURN 'Entre na sua conta.'; END IF;
+  IF p_outro IS NULL OR p_outro = eu THEN RETURN 'Escolha outra pessoa para chamar.'; END IF;
+  IF NOT public.can_interact() THEN RETURN 'Sua conta não pode fazer chamadas agora.'; END IF;
+  IF NOT public.idade_verificada(eu) THEN RETURN 'Verifique sua idade em Configurações para usar a videochamada.'; END IF;
+  IF public.is_blocked_between(eu, p_outro)
+     OR coalesce((SELECT status IN ('suspended', 'blocked') FROM public.profiles WHERE id = p_outro), true) THEN
+    RETURN 'Não é possível chamar esta pessoa.';
+  END IF;
+  IF NOT public.are_connected(eu, p_outro) THEN RETURN 'A videochamada é só entre conexões.'; END IF;
+  IF NOT public.idade_verificada(p_outro) THEN RETURN 'Esta pessoa ainda não verificou a idade para videochamada.'; END IF;
+  RETURN NULL;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.posso_videochamar(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.posso_videochamar(UUID) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.chamada_iniciar(p_outro UUID)
+RETURNS UUID LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  eu UUID := auth.uid();
+  motivo TEXT := public.posso_videochamar(p_outro);
+  nova UUID;
+BEGIN
+  IF motivo IS NOT NULL THEN RAISE EXCEPTION '%', motivo; END IF;
+  PERFORM public.chamadas_fechar_esquecidas(eu);
+  PERFORM public.chamadas_fechar_esquecidas(p_outro);
+  IF EXISTS (SELECT 1 FROM public.chamadas WHERE status IN ('chamando', 'aceita') AND eu IN (caller_id, callee_id)) THEN
+    RAISE EXCEPTION 'Você já está em uma chamada.';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.chamadas WHERE status IN ('chamando', 'aceita') AND p_outro IN (caller_id, callee_id)) THEN
+    RAISE EXCEPTION 'Esta pessoa está em outra chamada. Tente daqui a pouco.';
+  END IF;
+  IF (SELECT count(*) FROM public.chamadas WHERE caller_id = eu AND created_at > now() - INTERVAL '10 minutes') >= 10 THEN
+    RAISE EXCEPTION 'Muitas chamadas seguidas. Espere alguns minutos.';
+  END IF;
+  DELETE FROM public.chamada_sinais WHERE created_at < now() - INTERVAL '1 day';
+  INSERT INTO public.chamadas (caller_id, callee_id) VALUES (eu, p_outro) RETURNING id INTO nova;
+  RETURN nova;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.chamada_iniciar(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.chamada_iniciar(UUID) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.chamada_responder(p_id UUID, p_aceitar BOOLEAN)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE c public.chamadas;
+BEGIN
+  SELECT * INTO c FROM public.chamadas WHERE id = p_id FOR UPDATE;
+  IF c.id IS NULL OR c.callee_id <> auth.uid() THEN RAISE EXCEPTION 'Chamada não encontrada.'; END IF;
+  IF c.status <> 'chamando' OR c.created_at < now() - INTERVAL '1 minute' THEN RAISE EXCEPTION 'Esta chamada já terminou.'; END IF;
+  IF p_aceitar THEN
+    UPDATE public.chamadas SET status = 'aceita', atendida_em = now() WHERE id = p_id;
+  ELSE
+    UPDATE public.chamadas SET status = 'recusada', encerrada_em = now() WHERE id = p_id;
+    DELETE FROM public.chamada_sinais WHERE chamada_id = p_id;
+  END IF;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.chamada_responder(UUID, BOOLEAN) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.chamada_responder(UUID, BOOLEAN) TO authenticated;
+
+-- Desligar (ou desistir antes de atenderem). Repetir não dá erro.
+CREATE OR REPLACE FUNCTION public.chamada_encerrar(p_id UUID)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  c public.chamadas;
+  eu UUID := auth.uid();
+BEGIN
+  SELECT * INTO c FROM public.chamadas WHERE id = p_id FOR UPDATE;
+  IF c.id IS NULL OR eu NOT IN (c.caller_id, c.callee_id) THEN RAISE EXCEPTION 'Chamada não encontrada.'; END IF;
+  IF c.status = 'chamando' AND eu = c.caller_id THEN
+    UPDATE public.chamadas SET status = 'perdida', encerrada_em = now() WHERE id = p_id;
+    INSERT INTO public.notifications (user_id, actor_id, type, title, message, reference_id)
+    VALUES (c.callee_id, c.caller_id, 'video_call_missed', 'Chamada perdida',
+            coalesce((SELECT display_name FROM public.profiles WHERE id = c.caller_id), 'Alguém') || ' tentou fazer uma videochamada com você.',
+            c.caller_id::text);
+  ELSIF c.status = 'chamando' THEN
+    UPDATE public.chamadas SET status = 'recusada', encerrada_em = now() WHERE id = p_id;
+  ELSIF c.status = 'aceita' THEN
+    UPDATE public.chamadas SET status = 'encerrada', encerrada_em = now() WHERE id = p_id;
+  END IF;
+  DELETE FROM public.chamada_sinais WHERE chamada_id = p_id;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.chamada_encerrar(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.chamada_encerrar(UUID) TO authenticated;
+
+-- Tempo real: o toque da chamada e os sinais chegam pelo canal do Supabase (respeitando as regras acima)
+DO $$
+DECLARE t TEXT;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN RETURN; END IF;
+  FOREACH t IN ARRAY ARRAY['chamadas', 'chamada_sinais'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = t) THEN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', t);
+    END IF;
+  END LOOP;
+END $$;
