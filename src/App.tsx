@@ -28,6 +28,7 @@ import { importWithReload } from './lib/chunkReload';
 import { PushInvite } from './components/notifications/PushInvite';
 import { CampanhaConvitePopup } from './components/growth/CampanhaConvitePopup';
 import { AvaliacaoPopup } from './components/growth/AvaliacaoPopup';
+import { NovidadeVideochamada } from './components/growth/NovidadeVideochamada';
 import { AnuncioPopup } from './components/ads/AnuncioPopup';
 
 const ConvideView = React.lazy(() => import('./components/growth/ConvideView').then(m => ({ default: m.ConvideView })));
@@ -198,6 +199,7 @@ const AppContent: React.FC = () => {
       <CampanhaConvitePopup />
       <AnuncioPopup />
       <AvaliacaoPopup />
+      <NovidadeVideochamada />
       <MediaProtection />
       <SharedPostModal />
 
