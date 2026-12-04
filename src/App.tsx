@@ -32,6 +32,7 @@ import { NovidadeVideochamada } from './components/growth/NovidadeVideochamada';
 import { AnuncioPopup } from './components/ads/AnuncioPopup';
 
 const ConvideView = React.lazy(() => import('./components/growth/ConvideView').then(m => ({ default: m.ConvideView })));
+const AoVivoView = React.lazy(() => import('./components/aovivo/AoVivoView').then(m => ({ default: m.AoVivoView })));
 const FundadoresView = React.lazy(() => import('./components/growth/FundadoresView').then(m => ({ default: m.FundadoresView })));
 const named = <K extends string>(loader: () => Promise<Record<K, React.ComponentType<any>>>, name: K) =>
   lazy(() => importWithReload(loader).then(m => ({ default: m[name] })));
@@ -173,6 +174,8 @@ const AppContent: React.FC = () => {
         return <ConvideView />;
       case 'founders':
         return <FundadoresView />;
+      case 'ao-vivo':
+        return <AoVivoView />;
       default:
         return <FeedView />;
     }

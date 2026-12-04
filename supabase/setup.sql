@@ -7316,3 +7316,44 @@ BEGIN
     END IF;
   END LOOP;
 END $$;
+
+-- =====================================================================
+-- 33. Ao vivo: sites parceiros de live cam
+-- =====================================================================
+-- A aba "Ao vivo" lista sites parceiros (as transmissões acontecem lá, que também cuidam da verificação
+-- de idade de quem assiste). A lista fica em app_settings 'public.ao_vivo' para trocar os links (por
+-- exemplo, por links de afiliado) sem publicar o app. Os cliques são contados para medir o interesse.
+INSERT INTO public.app_settings (key, value) VALUES ('public.ao_vivo', '[
+  {"id": "stripchat", "nome": "Stripchat", "descricao": "Transmissões ao vivo de modelos do mundo todo, a qualquer hora. Assistir é grátis.", "url": "https://stripchat.com/"},
+  {"id": "chaturbate", "nome": "Chaturbate", "descricao": "Uma das maiores comunidades de live cam, com milhares de salas abertas. Assistir é grátis.", "url": "https://chaturbate.com/"}
+]')
+ON CONFLICT (key) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.ao_vivo_cliques (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  parceiro VARCHAR(40) NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ao_vivo_cliques ON public.ao_vivo_cliques(parceiro, created_at DESC);
+ALTER TABLE public.ao_vivo_cliques ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.ao_vivo_cliques FROM anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.ao_vivo_registrar_clique(p_parceiro TEXT)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE eu UUID := auth.uid();
+BEGIN
+  IF eu IS NULL THEN RAISE EXCEPTION 'Entre na sua conta.'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.app_settings s, jsonb_array_elements(s.value::jsonb) p
+                  WHERE s.key = 'public.ao_vivo' AND p ->> 'id' = p_parceiro) THEN
+    RAISE EXCEPTION 'Parceiro desconhecido.';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.ao_vivo_cliques
+              WHERE user_id = eu AND parceiro = p_parceiro AND created_at > now() - INTERVAL '1 minute') THEN
+    RETURN;
+  END IF;
+  INSERT INTO public.ao_vivo_cliques (user_id, parceiro) VALUES (eu, p_parceiro);
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.ao_vivo_registrar_clique(TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.ao_vivo_registrar_clique(TEXT) TO authenticated;

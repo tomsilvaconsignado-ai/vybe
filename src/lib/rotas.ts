@@ -28,6 +28,7 @@ const ABA_PARA_CAMINHO: Record<string, string> = {
   settings: '/configuracoes',
   invite: '/convide',
   founders: '/fundadores',
+  'ao-vivo': '/ao-vivo',
 };
 const CAMINHO_PARA_ABA = Object.fromEntries(Object.entries(ABA_PARA_CAMINHO).map(([aba, c]) => [c, aba]));
 

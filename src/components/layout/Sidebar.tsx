@@ -20,8 +20,7 @@ import {
   Flame,
   Award,
   ChevronRight,
-  CalendarHeart
-} from 'lucide-react';
+  CalendarHeart, Radio } from 'lucide-react';
 
 export const Sidebar: React.FC = () => {
   const { 
@@ -47,6 +46,7 @@ export const Sidebar: React.FC = () => {
     { id: 'singles', label: 'Pessoas Solteiras', icon: Flame, badge: null },
     { id: 'compatibility', label: 'Compatibilidade', icon: Sparkles, badge: null },
     { id: 'events', label: 'Eventos', icon: CalendarHeart, badge: null },
+    { id: 'ao-vivo', label: 'Ao vivo', icon: Radio, badge: null },
     { id: 'communities', label: 'Comunidades', icon: Hash, badge: null },
     { id: 'invite', label: 'Convide e Ganhe', icon: Gift, badge: null },
     { id: 'connections', label: 'Conexões', icon: HeartHandshake, badge: incomingConnectionRequests.length > 0 ? `${incomingConnectionRequests.length}` : null },

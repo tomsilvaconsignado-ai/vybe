@@ -1637,5 +1637,25 @@ console.log('\nVideochamada entre conexões');
   await expectFail('bloqueio impede a chamada', u.carla, `SELECT public.chamada_iniciar($1)`, [u.davi]);
 }
 
+console.log('\nAo vivo (sites parceiros)');
+{
+  const g = '00000000-0000-0000-0000-00000000a0a1', h = '00000000-0000-0000-0000-00000000a0a2';
+  await db.query(`INSERT INTO auth.users VALUES ($1,'gil@x.com',$2,now()), ($3,'hel@x.com',$4,now())`, [g, meta('gilaovivo'), h, meta('helaovivo')]);
+  r = await as(g, `SELECT value FROM app_settings WHERE key = 'public.ao_vivo'`);
+  const bruto = r.rows[0]?.value;
+  const lista = typeof bruto === 'string' ? JSON.parse(bruto) : bruto;
+  Array.isArray(lista) && lista.length >= 1 && lista.every(p => p.id && p.nome && /^https:\/\//.test(p.url)) ? ok('membros leem a lista de parceiros') : bad('lista: ' + JSON.stringify(lista));
+  const primeiro = lista?.[0]?.id;
+  await expectOk('membro registra o clique', g, `SELECT public.ao_vivo_registrar_clique($1)`, [primeiro]);
+  await expectOk('clique repetido não dá erro', g, `SELECT public.ao_vivo_registrar_clique($1)`, [primeiro]);
+  r = await db.query(`SELECT count(*)::int n FROM ao_vivo_cliques WHERE user_id = $1`, [g]);
+  r.rows[0].n === 1 ? ok('clique repetido em 1 minuto conta uma vez') : bad('cliques: ' + r.rows[0].n);
+  await expectFail('parceiro fora da lista', g, `SELECT public.ao_vivo_registrar_clique('qualquer')`);
+  await expectFail('membro não grava clique direto', g, `INSERT INTO ao_vivo_cliques (user_id, parceiro) VALUES ($1, 'x')`, [g]);
+  r = await as(h, `SELECT * FROM ao_vivo_cliques`).catch(() => ({ rows: [] }));
+  r.rows.length === 0 ? ok('membros não leem os cliques') : bad('cliques expostos');
+  await expectFail('membro não muda a lista de parceiros', g, `UPDATE app_settings SET value = '[]' WHERE key = 'public.ao_vivo'`);
+}
+
 console.log(failures ? `\n${failures} FALHA(S)` : '\nTodos os testes passaram');
 process.exit(failures ? 1 : 0);

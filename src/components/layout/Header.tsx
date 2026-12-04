@@ -10,8 +10,7 @@ import {
   Search,
   UserCheck, Gift,
   ChevronDown,
-  Lock
-} from 'lucide-react';
+  Lock, Radio } from 'lucide-react';
 
 // Saída rápida: troca a página atual por um site neutro (sem deixar o app no "voltar")
 const QUICK_EXIT_URL = 'https://www.google.com/search?q=previs%C3%A3o+do+tempo';
@@ -235,6 +234,18 @@ export const Header: React.FC = () => {
                       >
                         <UserCheck className="w-4 h-4 text-purple-400" />
                         <span>Ver Meu Perfil</span>
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          setIsAdminMode(false);
+                          setActiveTab('ao-vivo');
+                          setShowAccountDropdown(false);
+                        }}
+                        className="w-full text-left px-3 py-2 rounded-xl text-xs text-zinc-300 hover:bg-purple-950/50 flex items-center gap-2 cursor-pointer"
+                      >
+                        <Radio className="w-4 h-4 text-rose-400" />
+                        <span>Ao vivo</span>
                       </button>
 
                       <button
