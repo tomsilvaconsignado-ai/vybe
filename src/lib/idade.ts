@@ -55,7 +55,7 @@ export function resumoDaTriagem(t: Triagem | null | undefined): string[] {
 export function textoDoStatus(s: Pick<SituacaoIdade, 'status' | 'motivo'> | null): { titulo: string; texto: string } {
   switch (s?.status) {
     case 'pendente':
-      return { titulo: 'Em análise', texto: 'Recebemos suas fotos. A análise é feita por uma pessoa e você recebe um aviso quando terminar.' };
+      return { titulo: 'Em análise', texto: 'Recebemos suas fotos e elas estão em verificação. Você recebe um aviso quando terminar.' };
     case 'aprovada':
       return { titulo: 'Idade verificada', texto: 'A videochamada está liberada para você. Suas fotos já foram apagadas.' };
     case 'recusada':

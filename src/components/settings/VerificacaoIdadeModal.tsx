@@ -121,7 +121,7 @@ export const VerificacaoIdadeModal: React.FC<{ onClose: () => void; onEnviado: (
             <ul className="space-y-2.5 text-[13px] text-zinc-300 leading-snug">
               <li className="flex gap-2.5"><FileImage className="w-4 h-4 text-fuchsia-300 shrink-0 mt-0.5" />Você envia uma foto de um documento oficial com foto (RG, CNH ou passaporte).</li>
               <li className="flex gap-2.5"><Camera className="w-4 h-4 text-fuchsia-300 shrink-0 mt-0.5" />Depois tira uma selfie pela câmera, ao vivo, segurando o mesmo documento.</li>
-              <li className="flex gap-2.5"><ShieldCheck className="w-4 h-4 text-fuchsia-300 shrink-0 mt-0.5" />Uma pessoa da equipe confere as fotos. Ninguém mais vê, e nada aparece no seu perfil.</li>
+              <li className="flex gap-2.5"><ShieldCheck className="w-4 h-4 text-fuchsia-300 shrink-0 mt-0.5" />Nosso sistema de verificação confere as fotos com segurança. Elas não ficam visíveis para outros membros, e nada aparece no seu perfil.</li>
               <li className="flex gap-2.5"><CheckCircle2 className="w-4 h-4 text-fuchsia-300 shrink-0 mt-0.5" />As fotos são apagadas assim que a análise termina, ou em 30 dias se ela não acontecer. Guardamos só que sua idade foi verificada e quando.</li>
             </ul>
             <label className="flex gap-3 items-start p-3 rounded-2xl border border-white/[0.08] cursor-pointer">
@@ -196,7 +196,7 @@ export const VerificacaoIdadeModal: React.FC<{ onClose: () => void; onEnviado: (
           <div className="py-6 flex flex-col items-center gap-3 text-center">
             <CheckCircle2 className="w-10 h-10 text-emerald-400" />
             <p className="text-base font-bold text-white">Pedido enviado</p>
-            <p className="text-[13px] text-zinc-300">A análise é feita por uma pessoa. Você recebe um aviso quando terminar.</p>
+            <p className="text-[13px] text-zinc-300">Suas fotos estão em verificação. Você recebe um aviso quando terminar.</p>
             <button type="button" onClick={onClose} className={botao}>Fechar</button>
           </div>
         )}
