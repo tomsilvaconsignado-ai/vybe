@@ -134,3 +134,21 @@ test('vitrines: só para parceiros com código de afiliado válido, na ordem da 
   assert.equal(new URL(f[0].endereco({ genero: null, regiao: true, pagina: 0, porPagina: 24 })).searchParams.get('region'), 'southamerica');
   assert.deepEqual(fontesDosParceiros([{ id: 'cam4', nome: 'CAM4', descricao: '', url: 'https://cam4.com' }]), []);
 });
+
+import { faixaAoVivoEm } from './aoVivo';
+
+test('faixas ao vivo nas listas: depois do item `primeiro` e a cada `cada` itens', () => {
+  const lugares = Array.from({ length: 30 }, (_, i) => faixaAoVivoEm(i, 5, 12)).map((f, i) => (f >= 0 ? `${i}:${f}` : '')).filter(Boolean);
+  assert.deepEqual(lugares, ['5:0', '17:1', '29:2']);
+  assert.equal(faixaAoVivoEm(2, 2, 10), 0);
+  assert.equal(faixaAoVivoEm(12, 2, 10), 1);
+  assert.equal(faixaAoVivoEm(1, 2, 10), -1);
+});
+
+import { trechoCircular } from './aoVivo';
+
+test('trecho circular: pega n itens a partir de um ponto, voltando ao começo', () => {
+  assert.deepEqual(trechoCircular([1, 2, 3, 4, 5], 3, 4), [4, 5, 1, 2]);
+  assert.deepEqual(trechoCircular([1, 2], 7, 4), [2, 1]);
+  assert.deepEqual(trechoCircular([], 0, 4), []);
+});

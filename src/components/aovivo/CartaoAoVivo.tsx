@@ -7,20 +7,31 @@ import { fontesDosParceiros } from '../../lib/fontesAoVivo';
 
 const milhar = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace('.', ',')} mil` : String(n));
 
+// Uma busca só para todas as faixas da tela (Descobrir, feed), renovada a cada 2 minutos
+const MAX_SALAS = 40;
+const VALIDADE_MS = 2 * 60 * 1000;
+let cache: { em: number; salas: Promise<Sala[]> } | null = null;
+
+function buscarSalas(): Promise<Sala[]> {
+  if (cache && Date.now() - cache.em < VALIDADE_MS) return cache.salas;
+  const salas = (async () => {
+    const fontes = fontesDosParceiros(await carregarParceiros());
+    const listas = await Promise.all(fontes.map(f =>
+      fetch(f.endereco({ genero: null, regiao: true, pagina: 0, porPagina: MAX_SALAS }))
+        .then(r => (r.ok ? r.json() : null)).then(j => (j ? f.ler(j) : []), () => [] as Sala[])
+    ));
+    return listas.reduce<Sala[]>((acc, l) => intercalar(acc, l), []).slice(0, MAX_SALAS);
+  })().catch(() => { cache = null; return [] as Sala[]; });
+  cache = { em: Date.now(), salas };
+  return salas;
+}
+
 /** Até `max` salas populares da região agora, alternando os sites parceiros (vazio se nenhum responder) */
 export function useSalasAoVivo(max: number): Sala[] {
   const [salas, setSalas] = useState<Sala[]>([]);
   useEffect(() => {
     let ativo = true;
-    (async () => {
-      const fontes = fontesDosParceiros(await carregarParceiros());
-      const listas = await Promise.all(fontes.map(f =>
-        fetch(f.endereco({ genero: null, regiao: true, pagina: 0, porPagina: max * 2 }))
-          .then(r => (r.ok ? r.json() : null)).then(j => (j ? f.ler(j) : []), () => [] as Sala[])
-      ));
-      const juntas = listas.reduce<Sala[]>((acc, l) => intercalar(acc, l), []);
-      if (ativo) setSalas(juntas.slice(0, max));
-    })().catch(() => {});
+    buscarSalas().then(l => { if (ativo) setSalas(l.slice(0, max)); });
     return () => { ativo = false; };
   }, [max]);
   return salas;

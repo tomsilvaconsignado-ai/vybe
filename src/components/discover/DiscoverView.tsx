@@ -3,6 +3,9 @@ import { fetchNearbyProfiles, fetchSameRegionProfiles } from '../../lib/geo';
 import { notify } from '../common/Feedback';
 import { useApp } from '../../context/AppContext';
 import { ProfileCard } from './ProfileCard';
+import { FaixaAoVivo } from '../aovivo/FaixaAoVivo';
+import { useSalasAoVivo } from '../aovivo/CartaoAoVivo';
+import { faixaAoVivoEm, trechoCircular } from '../../lib/aoVivo';
 import { 
   Search, 
   SlidersHorizontal, 
@@ -174,8 +177,15 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ initialFilter = 'all
     return true;
   });
 
+  // salas ao vivo no meio das pessoas: depois do 6º perfil e a cada 12 (as 6 primeiras salas ficam nos destaques)
+  const salasAoVivo = useSalasAoVivo(40);
+  const faixaNaLista = (i: number) => {
+    const k = faixaAoVivoEm(i, 5, 12);
+    return k < 0 ? null : <FaixaAoVivo salas={trechoCircular(salasAoVivo, 6 + k * 8, 8)} className="sm:col-span-2 lg:col-span-3" />;
+  };
+
   // Sorting
-  const destaque = (p: UserProfile) => (p.growth?.featured || p.growth?.vip ? 1 : 0);
+  const destaque =(p: UserProfile) => (p.growth?.featured || p.growth?.vip ? 1 : 0);
   const sortedProfiles = [...filteredProfiles].sort((a, b) => {
     // perfis em destaque (recompensa) ou VIP aparecem primeiro, sem alterar a ordem entre os demais
     if (destaque(a) !== destaque(b)) return destaque(b) - destaque(a);
@@ -425,8 +435,11 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ initialFilter = 'all
             ? 'grid sm:grid-cols-2 lg:grid-cols-3 gap-6'
             : 'space-y-4'
         }>
-          {sortedProfiles.map(profile => (
-            <ProfileCard key={profile.id} profile={profile} viewMode={viewMode} regionMatch={nearby?.get(profile.id)?.match} />
+          {sortedProfiles.map((profile, i) => (
+            <React.Fragment key={profile.id}>
+              <ProfileCard profile={profile} viewMode={viewMode} regionMatch={nearby?.get(profile.id)?.match} />
+              {faixaNaLista(i)}
+            </React.Fragment>
           ))}
         </div>
       ) : (

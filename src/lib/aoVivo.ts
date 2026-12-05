@@ -140,3 +140,14 @@ export function distribuirSalas<T>(itens: T[], faixas: number, max: number): T[]
 export function posicoesAoVivo(perfis: number, quantas: number): number[] {
   return [1, 4].slice(0, quantas).map(p => Math.min(p, perfis));
 }
+
+/** Número da faixa "Ao vivo" que entra depois do item i de uma lista (-1 = nenhuma) */
+export function faixaAoVivoEm(i: number, primeiro: number, cada: number): number {
+  return i >= primeiro && (i - primeiro) % cada === 0 ? (i - primeiro) / cada : -1;
+}
+
+/** n itens a partir de `inicio`, voltando ao começo da lista (sem repetir dentro do trecho) */
+export function trechoCircular<T>(lista: T[], inicio: number, n: number): T[] {
+  if (lista.length === 0) return [];
+  return Array.from({ length: Math.min(n, lista.length) }, (_, k) => lista[(inicio + k) % lista.length]);
+}

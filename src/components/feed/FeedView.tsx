@@ -8,6 +8,9 @@ import { CreatePostModal } from './CreatePostModal';
 import { AdSlot } from '../ads/AdSlot';
 import { AvisoSeloFoto } from '../growth/AvisoSeloFoto';
 import { MissoesCard } from '../growth/MissoesCard';
+import { FaixaAoVivo } from '../aovivo/FaixaAoVivo';
+import { useSalasAoVivo } from '../aovivo/CartaoAoVivo';
+import { faixaAoVivoEm, trechoCircular } from '../../lib/aoVivo';
 import { Plus, HeartHandshake, ArrowUp } from 'lucide-react';
 
 export const FeedView: React.FC = () => {
@@ -51,6 +54,12 @@ export const FeedView: React.FC = () => {
   }, [feedHasMore, loadMorePosts, posts.length]);
 
   // O filtro já vem aplicado do servidor (páginas filtradas); aqui só protege publicações novas fora do filtro
+  // salas ao vivo dos sites parceiros: uma faixa depois da 7ª publicação e a cada 10
+  const salasAoVivo = useSalasAoVivo(40);
+  const faixaNoFeed = (i: number) => {
+    const k = faixaAoVivoEm(i, 6, 10);
+    return k < 0 ? null : <FaixaAoVivo salas={trechoCircular(salasAoVivo, k * 8, 8)} className="mx-3 sm:mx-0 my-3 sm:my-0" />;
+  };
   const filteredPosts = posts.filter(post =>
     filterType === 'following' ? following.includes(post.userId) || post.userId === currentUser.id
       : filterType === 'verified' ? post.user.isVerified
@@ -139,6 +148,7 @@ export const FeedView: React.FC = () => {
           <React.Fragment key={chaveDoPost(post)}>
             <PostCard post={post} priority={index === 0} position={index + 1} total={filteredPosts.length} />
             {index === 2 && <ConviteCard />}
+            {faixaNoFeed(index)}
             {/* Patrocinado a cada 5 publicações */}
             {(index + 1) % 5 === 0 && <AdSlot placement="feed" variant="feed" index={Math.floor(index / 5)} />}
           </React.Fragment>
