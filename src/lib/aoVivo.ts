@@ -64,3 +64,15 @@ export function enderecoDasSalas(campanha: string, f: { genero: Genero | null; s
   if (f.sulAmerica) u.searchParams.set('region', 'southamerica');
   return u.toString();
 }
+
+/** Reparte até `max` salas entre `faixas` faixas, uma para cada por vez */
+export function distribuirSalas<T>(itens: T[], faixas: number, max: number): T[][] {
+  const grupos: T[][] = Array.from({ length: faixas }, () => []);
+  itens.slice(0, max).forEach((item, i) => grupos[i % faixas].push(item));
+  return grupos;
+}
+
+/** Onde cada sala entra na faixa (índice do perfil antes do qual ela aparece; n = depois do último) */
+export function posicoesAoVivo(perfis: number, quantas: number): number[] {
+  return [1, 4].slice(0, quantas).map(p => Math.min(p, perfis));
+}

@@ -46,3 +46,19 @@ test('endereço da lista com filtros', () => {
   assert.equal(u.searchParams.get('offset'), '48');
   assert.equal(new URL(enderecoDasSalas('x', { genero: null, sulAmerica: false, pagina: 0, porPagina: 24 })).searchParams.has('gender'), false);
 });
+
+import { distribuirSalas, posicoesAoVivo } from './aoVivo';
+
+test('no máximo 6 salas, revezando entre as faixas', () => {
+  const salas = [1, 2, 3, 4, 5, 6, 7, 8];
+  assert.deepEqual(distribuirSalas(salas, 3, 6), [[1, 4], [2, 5], [3, 6]]);
+  assert.deepEqual(distribuirSalas([1, 2], 3, 6), [[1], [2], []]);
+  assert.deepEqual(distribuirSalas([], 3, 6), [[], [], []]);
+});
+
+test('salas entram depois do 1º e do 4º perfil, sem passar do fim da faixa', () => {
+  assert.deepEqual(posicoesAoVivo(10, 2), [1, 4]);
+  assert.deepEqual(posicoesAoVivo(3, 2), [1, 3]);
+  assert.deepEqual(posicoesAoVivo(1, 2), [1, 1]);
+  assert.deepEqual(posicoesAoVivo(10, 1), [1]);
+});

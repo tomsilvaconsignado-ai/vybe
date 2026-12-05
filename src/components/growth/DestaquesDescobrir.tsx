@@ -9,17 +9,23 @@ import type { UserProfile } from '../../types';
 import { GrowthBadges } from './GrowthBadges';
 import { CartaoPatrocinado } from '../ads/CartaoPatrocinado';
 import type { Ad } from '../../types';
+import { CartaoAoVivo, useSalasAoVivo } from '../aovivo/CartaoAoVivo';
+import { distribuirSalas, posicoesAoVivo, type Sala } from '../../lib/aoVivo';
 
 // cartão patrocinado depois do 2º perfil e, em faixas longas, a cada 5 perfis
 const POSICOES_PATROCINADO = (n: number) => [2, 7, 12].filter(i => i <= n);
 
-const Faixa: React.FC<{ titulo: string; icone: React.ReactNode; perfis: UserProfile[]; abrir: (id: string) => void; anuncios?: Ad[] }> = ({ titulo, icone, perfis, abrir, anuncios = [] }) =>
-  perfis.length === 0 ? null : (
+const Faixa: React.FC<{ titulo: string; icone: React.ReactNode; perfis: UserProfile[]; abrir: (id: string) => void; anuncios?: Ad[]; aoVivo?: Sala[] }> = ({ titulo, icone, perfis, abrir, anuncios = [], aoVivo = [] }) => {
+  // salas ao vivo intercaladas: depois do 1º e do 4º perfil (o patrocinado fica no 2º, 7º, 12º)
+  const lugares = posicoesAoVivo(perfis.length, aoVivo.length);
+  const salasEm = (i: number) => aoVivo.filter((_, k) => lugares[k] === i).map(s => <CartaoAoVivo key={'live-' + s.usuario} sala={s} />);
+  return perfis.length === 0 ? null : (
     <section>
       <h3 className="text-xs font-bold text-zinc-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">{icone}{titulo}</h3>
       <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
         {perfis.map((p, i) => (
           <React.Fragment key={p.id}>
+          {salasEm(i)}
           {anuncios.length > 0 && POSICOES_PATROCINADO(perfis.length).includes(i) && (
             <CartaoPatrocinado anuncio={anuncios[POSICOES_PATROCINADO(perfis.length).indexOf(i) % anuncios.length]} />
           )}
@@ -36,10 +42,12 @@ const Faixa: React.FC<{ titulo: string; icone: React.ReactNode; perfis: UserProf
           </React.Fragment>
         ))}
         {/* faixa curta (até 2 perfis): o patrocinado vai no fim */}
+        {salasEm(perfis.length)}
         {anuncios.length > 0 && perfis.length > 0 && perfis.length <= 2 && <CartaoPatrocinado anuncio={anuncios[0]} />}
       </div>
     </section>
   );
+};
 
 const Semana: React.FC<{ titulo: string; perfil: UserProfile; abrir: (id: string) => void }> = ({ titulo, perfil, abrir }) => (
   <button type="button" onClick={() => abrir(perfil.id)} className="flex-1 min-w-[220px] p-3 rounded-2xl bg-gradient-to-br from-amber-900/30 to-purple-900/40 border border-amber-500/30 flex items-center gap-3 text-left cursor-pointer">
@@ -58,6 +66,8 @@ export const DestaquesDescobrir: React.FC = () => {
   const patrocinados = ads.filter(a => a.placement === 'destaques');
   const girar = (lista: Ad[], n: number) => (lista.length ? [...lista.slice(n % lista.length), ...lista.slice(0, n % lista.length)] : lista);
   const [d, setD] = useState<Destaques | null>(null);
+  // até 6 salas ao vivo, 2 em cada faixa
+  const [vivoDestaque, vivoNovos, vivoPopulares] = distribuirSalas(useSalasAoVivo(6), 3, 6);
   const [perfis, setPerfis] = useState<Record<string, UserProfile>>({});
   useEffect(() => {
     let ativo = true;
@@ -83,9 +93,9 @@ export const DestaquesDescobrir: React.FC = () => {
           {membro && <Semana titulo="Membro destaque da semana" perfil={membro} abrir={abrir} />}
         </div>
       )}
-      <Faixa titulo="Em destaque" icone={<Sparkles className="w-3.5 h-3.5 text-purple-300" />} perfis={de(d.featured)} abrir={abrir} anuncios={patrocinados} />
-      <Faixa titulo="Novos membros" icone={<UserPlus className="w-3.5 h-3.5 text-emerald-300" />} perfis={de(d.new_members)} abrir={abrir} />
-      <Faixa titulo="Populares" icone={<Flame className="w-3.5 h-3.5 text-rose-300" />} perfis={de(d.popular)} abrir={abrir} anuncios={girar(patrocinados, 1)} />
+      <Faixa titulo="Em destaque" icone={<Sparkles className="w-3.5 h-3.5 text-purple-300" />} perfis={de(d.featured)} abrir={abrir} anuncios={patrocinados} aoVivo={vivoDestaque} />
+      <Faixa titulo="Novos membros" icone={<UserPlus className="w-3.5 h-3.5 text-emerald-300" />} perfis={de(d.new_members)} abrir={abrir} aoVivo={vivoNovos} />
+      <Faixa titulo="Populares" icone={<Flame className="w-3.5 h-3.5 text-rose-300" />} perfis={de(d.popular)} abrir={abrir} anuncios={girar(patrocinados, 1)} aoVivo={vivoPopulares} />
     </div>
   );
 };
