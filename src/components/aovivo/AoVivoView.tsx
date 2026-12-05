@@ -1,17 +1,18 @@
 // Ao vivo: sites parceiros de live cam. As transmissões acontecem no site do parceiro, em outra aba.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, Info, Loader2, Radio, Video } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { carregarParceiros, registrarClique } from '../../lib/aoVivoApi';
-import { campanhaDoLink, type Parceiro } from '../../lib/aoVivo';
-import { VitrineChaturbate } from './VitrineChaturbate';
+import type { Parceiro } from '../../lib/aoVivo';
+import { fontesDosParceiros } from '../../lib/fontesAoVivo';
+import { VitrineSalas } from './VitrineSalas';
 
 export const AoVivoView: React.FC = () => {
   const { setActiveTab } = useApp();
   const [parceiros, setParceiros] = useState<Parceiro[] | null>(null);
   useEffect(() => { carregarParceiros().then(setParceiros); }, []);
-  const chaturbate = parceiros?.find(p => p.id === 'chaturbate');
-  const campanha = chaturbate ? campanhaDoLink(chaturbate.url) : null;
+  // uma vitrine para cada site com lista de salas (Chaturbate, CAM4)
+  const fontes = useMemo(() => fontesDosParceiros(parceiros ?? []), [parceiros]);
 
   return (
     <div className="max-w-2xl mx-auto px-4 pt-4 sm:pt-6 pb-10 space-y-5">
@@ -29,7 +30,7 @@ export const AoVivoView: React.FC = () => {
         sites, e cada um pode pedir a própria verificação de idade.
       </p>
 
-      {campanha && <VitrineChaturbate campanha={campanha} />}
+      {fontes.map(f => <VitrineSalas key={f.parceiro} fonte={f} />)}
 
       {parceiros && parceiros.length > 0 && <h2 className="text-base font-bold text-white pt-2">Sites parceiros</h2>}
       {parceiros === null && <div className="py-12 flex justify-center"><Loader2 className="w-6 h-6 text-zinc-500 animate-spin" /></div>}

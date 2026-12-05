@@ -18,7 +18,7 @@ const POSICOES_PATROCINADO = (n: number) => [2, 7, 12].filter(i => i <= n);
 const Faixa: React.FC<{ titulo: string; icone: React.ReactNode; perfis: UserProfile[]; abrir: (id: string) => void; anuncios?: Ad[]; aoVivo?: Sala[] }> = ({ titulo, icone, perfis, abrir, anuncios = [], aoVivo = [] }) => {
   // salas ao vivo intercaladas: depois do 1º e do 4º perfil (o patrocinado fica no 2º, 7º, 12º)
   const lugares = posicoesAoVivo(perfis.length, aoVivo.length);
-  const salasEm = (i: number) => aoVivo.filter((_, k) => lugares[k] === i).map(s => <CartaoAoVivo key={'live-' + s.usuario} sala={s} />);
+  const salasEm = (i: number) => aoVivo.filter((_, k) => lugares[k] === i).map(s => <CartaoAoVivo key={'live-' + s.parceiro + '-' + s.usuario} sala={s} />);
   return perfis.length === 0 ? null : (
     <section>
       <h3 className="text-xs font-bold text-zinc-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">{icone}{titulo}</h3>
