@@ -3,12 +3,15 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, Info, Loader2, Radio, Video } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { carregarParceiros, registrarClique } from '../../lib/aoVivoApi';
-import type { Parceiro } from '../../lib/aoVivo';
+import { campanhaDoLink, type Parceiro } from '../../lib/aoVivo';
+import { VitrineChaturbate } from './VitrineChaturbate';
 
 export const AoVivoView: React.FC = () => {
   const { setActiveTab } = useApp();
   const [parceiros, setParceiros] = useState<Parceiro[] | null>(null);
   useEffect(() => { carregarParceiros().then(setParceiros); }, []);
+  const chaturbate = parceiros?.find(p => p.id === 'chaturbate');
+  const campanha = chaturbate ? campanhaDoLink(chaturbate.url) : null;
 
   return (
     <div className="max-w-2xl mx-auto px-4 pt-4 sm:pt-6 pb-10 space-y-5">
@@ -26,6 +29,9 @@ export const AoVivoView: React.FC = () => {
         sites, e cada um pode pedir a própria verificação de idade.
       </p>
 
+      {campanha && <VitrineChaturbate campanha={campanha} />}
+
+      {parceiros && parceiros.length > 0 && <h2 className="text-base font-bold text-white pt-2">Sites parceiros</h2>}
       {parceiros === null && <div className="py-12 flex justify-center"><Loader2 className="w-6 h-6 text-zinc-500 animate-spin" /></div>}
       {parceiros?.length === 0 && <p className="py-10 text-center text-sm text-zinc-400">Nenhum parceiro disponível no momento.</p>}
 
