@@ -10,7 +10,7 @@ export const FaixaAoVivo: React.FC<{ salas: Sala[]; className?: string }> = ({ s
   const { setActiveTab } = useApp();
   if (salas.length === 0) return null;
   return (
-    <section className={`p-4 rounded-3xl bg-painel border border-rose-900/40 ${className}`} aria-label="Ao vivo agora">
+    <section className={`min-w-0 max-w-full p-4 rounded-3xl bg-painel border border-rose-900/40 ${className}`} aria-label="Ao vivo agora">
       <div className="flex items-center justify-between gap-3 mb-3">
         <h3 className="text-sm font-bold text-white flex items-center gap-2">
           <span className="relative flex w-2.5 h-2.5" aria-hidden>
