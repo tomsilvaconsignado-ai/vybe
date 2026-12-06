@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { m } from 'motion/react';
 import { fetchNearbyProfiles, fetchSameRegionProfiles } from '../../lib/geo';
 import { notify } from '../common/Feedback';
 import { useApp } from '../../context/AppContext';
@@ -218,21 +219,23 @@ export const DiscoverView: React.FC<DiscoverViewProps> = ({ initialFilter = 'all
           <div className="bg-white/[0.06] p-1 rounded-xl flex items-center gap-1">
             <button
               onClick={() => setViewMode('grid')}
-              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                viewMode === 'grid' ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
+              className={`relative p-1.5 rounded-lg transition-colors cursor-pointer ${
+                viewMode === 'grid' ? 'text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
               }`}
               title="Ver em grade" aria-label="Ver em grade"
             >
-              <LayoutGrid className="w-4 h-4" />
+              {viewMode === 'grid' && <m.span layoutId="descobrir-modo" transition={{ type: 'spring', stiffness: 500, damping: 38 }} className="absolute inset-0 rounded-lg bg-white" aria-hidden />}
+              <LayoutGrid className="relative w-4 h-4" />
             </button>
             <button
               onClick={() => setViewMode('list')}
-              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                viewMode === 'list' ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
+              className={`relative p-1.5 rounded-lg transition-colors cursor-pointer ${
+                viewMode === 'list' ? 'text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
               }`}
               title="Ver em lista" aria-label="Ver em lista"
             >
-              <List className="w-4 h-4" />
+              {viewMode === 'list' && <m.span layoutId="descobrir-modo" transition={{ type: 'spring', stiffness: 500, damping: 38 }} className="absolute inset-0 rounded-lg bg-white" aria-hidden />}
+              <List className="relative w-4 h-4" />
             </button>
           </div>
 

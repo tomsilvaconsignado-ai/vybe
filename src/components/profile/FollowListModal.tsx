@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { m } from 'motion/react';
 import { X, Search, BadgeCheck, Users } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { fetchFollowList, FollowListEntry, FollowListKind } from '../../lib/social';
@@ -122,11 +123,12 @@ export const FollowListModal: React.FC<FollowListModalProps> = ({ profileId, use
                 role="tab"
                 aria-selected={kind === t.id}
                 onClick={() => setKind(t.id)}
-                className={`py-2.5 -mb-px border-b-2 text-xs font-bold cursor-pointer ${
-                  kind === t.id ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'
+                className={`relative py-2.5 -mb-px border-b-2 border-transparent text-xs font-bold cursor-pointer ${
+                  kind === t.id ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'
                 }`}
               >
                 {t.count} {t.label}
+                {kind === t.id && <m.span layoutId="seguidores-aba" transition={{ type: 'spring', stiffness: 500, damping: 38 }} className="absolute -bottom-0.5 inset-x-0 h-0.5 bg-white" aria-hidden />}
               </button>
             ))}
           </div>

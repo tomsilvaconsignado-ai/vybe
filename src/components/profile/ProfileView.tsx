@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { m } from 'motion/react';
 import { NumeroDeslizante } from '../animados/NumeroDeslizante';
 import { useApp } from '../../context/AppContext';
 import { useChamada } from '../chamada/ChamadaProvider';
@@ -428,10 +429,11 @@ export const ProfileView: React.FC = () => {
             role="tab"
             aria-selected={activeTab === tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`flex-1 sm:flex-none justify-center h-12 -mt-px border-t-2 text-[13px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
-              activeTab === tab.id ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'
+            className={`relative flex-1 sm:flex-none justify-center h-12 -mt-px border-t-2 border-transparent text-[13px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+              activeTab === tab.id ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'
             }`}
           >
+            {activeTab === tab.id && <m.span layoutId="perfil-aba" transition={{ type: 'spring', stiffness: 500, damping: 38 }} className="absolute -top-0.5 inset-x-0 h-0.5 bg-white" aria-hidden />}
             <tab.icon className="w-[22px] h-[22px] sm:w-4 sm:h-4" strokeWidth={activeTab === tab.id ? 2.3 : 1.8} />
             <span className="hidden sm:inline">{tab.label}</span>
             {tab.count !== undefined && <span className="hidden sm:inline text-zinc-500">{tab.count}</span>}

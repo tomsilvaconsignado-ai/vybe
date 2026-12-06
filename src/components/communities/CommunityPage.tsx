@@ -1,4 +1,5 @@
 // Página da comunidade (/comunidades/<id>): publicações, regras, membros e, para a moderação,
+import { m } from 'motion/react';
 // pedidos para entrar, banimentos e edição.
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Ban, Crown, ImagePlus, Lock, LogOut, Pencil, Send, Share2, Shield, ShieldCheck, Trash2, UserMinus, UserPlus, Users, X } from 'lucide-react';
@@ -237,8 +238,9 @@ export const CommunityPage: React.FC<{ community: Community; aoVoltar: () => voi
         <div className="flex gap-1 mt-5 border-b border-purple-900/30 overflow-x-auto no-scrollbar" role="tablist">
           {abas.filter(a => a.mostrar).map(a => (
             <button key={a.id} type="button" role="tab" aria-selected={aba === a.id} onClick={() => setAba(a.id)}
-              className={`px-3.5 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 -mb-px cursor-pointer ${aba === a.id ? 'border-fuchsia-500 text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}>
+              className={`relative px-3.5 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 border-transparent -mb-px cursor-pointer ${aba === a.id ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'}`}>
               {a.label}
+              {aba === a.id && <m.span layoutId="comunidade-aba" transition={{ type: 'spring', stiffness: 500, damping: 38 }} className="absolute -bottom-0.5 inset-x-0 h-0.5 bg-fuchsia-500" aria-hidden />}
             </button>
           ))}
         </div>
