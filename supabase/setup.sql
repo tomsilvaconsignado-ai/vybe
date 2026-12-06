@@ -7359,7 +7359,7 @@ REVOKE EXECUTE ON FUNCTION public.ao_vivo_registrar_clique(TEXT) FROM PUBLIC, an
 GRANT EXECUTE ON FUNCTION public.ao_vivo_registrar_clique(TEXT) TO authenticated;
 
 -- =====================================================================
--- 34. Mídia apagada sai do ar (publicações e stories)
+-- 34. Mídia apagada sai do ar (publicações, stories e fotos de perfil trocadas)
 -- =====================================================================
 -- O bucket public-media é público: apagar só a linha deixava a foto abrindo pelo link. Ao apagar uma
 -- publicação ou story, o caminho do arquivo entra em midia_para_apagar; stories vencidos há mais de
@@ -7387,6 +7387,18 @@ BEGIN
     INSERT INTO public.midia_para_apagar (caminho)
       SELECT c FROM (SELECT public.caminho_da_midia(u) AS c FROM unnest(OLD.media_urls) AS u) x WHERE c IS NOT NULL
       ON CONFLICT DO NOTHING;
+  ELSIF TG_TABLE_NAME = 'profiles' THEN
+    -- foto de perfil ou capa trocada: a antiga sai (troca de conta inteira já apaga a pasta; ver activity.ts)
+    INSERT INTO public.midia_para_apagar (caminho)
+      SELECT c FROM (VALUES
+        (CASE WHEN OLD.avatar_url IS DISTINCT FROM NEW.avatar_url THEN public.caminho_da_midia(OLD.avatar_url) END),
+        (CASE WHEN OLD.cover_url IS DISTINCT FROM NEW.cover_url THEN public.caminho_da_midia(OLD.cover_url) END)) AS x(c)
+      WHERE c IS NOT NULL
+      ON CONFLICT DO NOTHING;
+  ELSIF TG_TABLE_NAME = 'joint_partners' THEN
+    IF (TG_OP = 'DELETE' OR OLD.avatar_url IS DISTINCT FROM NEW.avatar_url) AND public.caminho_da_midia(OLD.avatar_url) IS NOT NULL THEN
+      INSERT INTO public.midia_para_apagar (caminho) VALUES (public.caminho_da_midia(OLD.avatar_url)) ON CONFLICT DO NOTHING;
+    END IF;
   ELSIF OLD.post_id IS NULL AND NOT OLD.midia_limpa AND public.caminho_da_midia(OLD.media_url) IS NOT NULL THEN
     INSERT INTO public.midia_para_apagar (caminho) VALUES (public.caminho_da_midia(OLD.media_url)) ON CONFLICT DO NOTHING;
   END IF;
@@ -7397,6 +7409,13 @@ DROP TRIGGER IF EXISTS midia_para_apagar ON public.posts;
 CREATE TRIGGER midia_para_apagar AFTER DELETE ON public.posts FOR EACH ROW EXECUTE FUNCTION public.midia_marcar_para_apagar();
 DROP TRIGGER IF EXISTS midia_para_apagar ON public.stories;
 CREATE TRIGGER midia_para_apagar AFTER DELETE ON public.stories FOR EACH ROW EXECUTE FUNCTION public.midia_marcar_para_apagar();
+DROP TRIGGER IF EXISTS midia_para_apagar ON public.profiles;
+CREATE TRIGGER midia_para_apagar AFTER UPDATE OF avatar_url, cover_url ON public.profiles
+  FOR EACH ROW WHEN (OLD.avatar_url IS DISTINCT FROM NEW.avatar_url OR OLD.cover_url IS DISTINCT FROM NEW.cover_url)
+  EXECUTE FUNCTION public.midia_marcar_para_apagar();
+DROP TRIGGER IF EXISTS midia_para_apagar ON public.joint_partners;
+CREATE TRIGGER midia_para_apagar AFTER UPDATE OF avatar_url OR DELETE ON public.joint_partners
+  FOR EACH ROW EXECUTE FUNCTION public.midia_marcar_para_apagar();
 
 -- Stories vencidos há mais de 1 dia (a linha fica para os números do painel; só o arquivo sai)
 CREATE OR REPLACE FUNCTION public.midia_stories_vencidos() RETURNS INTEGER
