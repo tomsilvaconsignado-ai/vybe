@@ -1,4 +1,6 @@
 import React from 'react';
+import { m } from 'motion/react';
+import { ContadorDeAvisos } from '../animados/NumeroDeslizante';
 import { useApp } from '../../context/AppContext';
 import { contarPendencias } from '../../lib/pendencias';
 import { 
@@ -73,18 +75,22 @@ export const Sidebar: React.FC = () => {
               }}
               aria-current={isActive ? 'page' : undefined}
               className={`group relative w-full flex items-center justify-between pl-3 pr-2.5 py-2.5 rounded-xl text-[15px] transition-colors cursor-pointer ${
-                isActive ? 'text-white font-bold bg-white/[0.05]' : 'text-zinc-300 font-medium hover:bg-white/[0.04] hover:text-white'
+                isActive ? 'text-white font-bold' : 'text-zinc-300 font-medium hover:bg-white/[0.04] hover:text-white'
               }`}
             >
-              {isActive && <span className="luz-ativa absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-full" aria-hidden />}
-              <span className="flex items-center gap-3.5">
+              {isActive && (
+                <m.span layoutId="nav-lateral-destaque" transition={{ type: 'spring', stiffness: 500, damping: 38 }} className="absolute inset-0 rounded-xl bg-white/[0.05]" aria-hidden>
+                  <span className="luz-ativa absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-full" />
+                </m.span>
+              )}
+              <span className="relative flex items-center gap-3.5">
                 <Icon className="w-[22px] h-[22px] transition-transform group-hover:scale-105" strokeWidth={isActive ? 2.4 : 1.8} />
                 <span>{item.label}</span>
               </span>
 
               {item.badge && (
-                <span className="min-w-5 h-5 px-1.5 rounded-full fundo-neon text-[11px] font-bold text-white flex items-center justify-center">
-                  {item.badge}
+                <span className="relative min-w-5 h-5 px-1.5 rounded-full fundo-neon text-[11px] font-bold text-white flex items-center justify-center">
+                  {typeof item.badge === 'number' ? <ContadorDeAvisos valor={item.badge} limite={99} /> : item.badge}
                 </span>
               )}
             </button>

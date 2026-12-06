@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { ContadorDeAvisos } from '../animados/NumeroDeslizante';
+import { Reage, useQuandoSobe } from '../animados/Reage';
 import { useApp } from '../../context/AppContext';
 import { contarPendencias } from '../../lib/pendencias';
 import logoUrl from '../../assets/logo.png';
@@ -51,6 +53,8 @@ export const Header: React.FC = () => {
 
   const unreadNotifications = Array.isArray(notifications) ? notifications.filter(n => !n.read).length : 0;
   const unreadMessages = contarPendencias(conversations, currentUser?.id).total;
+  const avisoNovo = useQuandoSobe(unreadNotifications);
+  const mensagemNova = useQuandoSobe(unreadMessages);
 
   return (
     <header className="sticky top-0 z-40 bg-fundo/80 backdrop-blur-xl backdrop-saturate-150 border-b border-white/[0.06] px-3 sm:px-4 lg:px-8 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] transition-all">
@@ -135,10 +139,12 @@ export const Header: React.FC = () => {
                 title="Notificações"
                 aria-label={unreadNotifications > 0 ? `Notificações (${unreadNotifications} novas)` : 'Notificações'}
               >
-                <Heart className="w-6 h-6" strokeWidth={activeTab === 'notifications' && !isAdminMode ? 2.4 : 1.9} fill={activeTab === 'notifications' && !isAdminMode ? 'currentColor' : 'none'} />
+                <Reage gatilho={avisoNovo} movimento="pulo">
+                  <Heart className="w-6 h-6" strokeWidth={activeTab === 'notifications' && !isAdminMode ? 2.4 : 1.9} fill={activeTab === 'notifications' && !isAdminMode ? 'currentColor' : 'none'} />
+                </Reage>
                 {unreadNotifications > 0 && (
                   <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 fundo-neon text-[10px] font-bold text-white rounded-full flex items-center justify-center ring-2 ring-fundo">
-                    {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                    <ContadorDeAvisos valor={unreadNotifications} limite={9} />
                   </span>
                 )}
               </button>
@@ -155,10 +161,12 @@ export const Header: React.FC = () => {
                 title="Direct"
                 aria-label={unreadMessages > 0 ? `Mensagens (${unreadMessages} não lidas)` : 'Mensagens'}
               >
-                <MessageCircle className="w-6 h-6" strokeWidth={activeTab === 'messages' && !isAdminMode ? 2.4 : 1.9} />
+                <Reage gatilho={mensagemNova} movimento="balanco">
+                  <MessageCircle className="w-6 h-6" strokeWidth={activeTab === 'messages' && !isAdminMode ? 2.4 : 1.9} />
+                </Reage>
                 {unreadMessages > 0 && (
                   <span className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 fundo-neon text-[10px] font-bold text-white rounded-full flex items-center justify-center ring-2 ring-fundo">
-                    {unreadMessages > 9 ? '9+' : unreadMessages}
+                    <ContadorDeAvisos valor={unreadMessages} limite={9} />
                   </span>
                 )}
               </button>

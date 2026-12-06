@@ -2,6 +2,9 @@ import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { contarPendencias } from '../../lib/pendencias';
 import { Home, Compass, MessageCircle, CalendarHeart, Hash, Radio } from 'lucide-react';
+import { m } from 'motion/react';
+import { ContadorDeAvisos } from '../animados/NumeroDeslizante';
+import { Reage, useQuandoSobe } from '../animados/Reage';
 
 // Barra de baixo do celular: só ícones (como no Instagram). A aba ativa ganha o ícone cheio
 // e um ponto de luz em gradiente; o perfil aparece com a sua foto.
@@ -19,6 +22,7 @@ export const MobileNav: React.FC = () => {
   if (!isLoggedIn) return null;
 
   const unreadMsgs = contarPendencias(conversations, currentUser?.id).total;
+  const msgNova = useQuandoSobe(unreadMsgs);
 
   const tabs = [
     { id: 'feed', label: 'Início', icon: Home },
@@ -51,7 +55,9 @@ export const MobileNav: React.FC = () => {
             >
               <span className="relative">
                 {Icon ? (
-                  <Icon className="w-[26px] h-[26px]" strokeWidth={isActive ? 2.6 : 1.8} />
+                  <Reage gatilho={tab.id === 'messages' ? msgNova : 0} movimento="balanco">
+                    <Icon className="w-[26px] h-[26px]" strokeWidth={isActive ? 2.6 : 1.8} />
+                  </Reage>
                 ) : (
                   <span className={`block w-[28px] h-[28px] rounded-full p-[2px] ${isActive ? 'fundo-neon' : 'bg-transparent'}`}>
                     <img src={currentUser?.avatarUrl} alt="" className="w-full h-full rounded-full object-cover ring-1 ring-fundo" />
@@ -59,11 +65,11 @@ export const MobileNav: React.FC = () => {
                 )}
                 {!!tab.badge && tab.badge > 0 && (
                   <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] fundo-neon text-white text-[10px] font-bold px-1 rounded-full ring-2 ring-fundo flex items-center justify-center">
-                    {tab.badge > 99 ? '99+' : tab.badge}
+                    <ContadorDeAvisos valor={tab.badge} limite={99} />
                   </span>
                 )}
               </span>
-              {isActive && <span className="luz-ativa absolute bottom-1.5 w-1 h-1 rounded-full" aria-hidden />}
+              {isActive && <m.span layoutId="nav-celular-luz" transition={{ type: 'spring', stiffness: 500, damping: 35 }} className="luz-ativa absolute bottom-1.5 w-1 h-1 rounded-full" aria-hidden />}
             </button>
           );
         })}

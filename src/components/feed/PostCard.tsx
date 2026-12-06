@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { NumeroDeslizante } from '../animados/NumeroDeslizante';
+import { Reage, useToques } from '../animados/Reage';
 import { useApp } from '../../context/AppContext';
 import { linkDaPublicacao } from '../../lib/rotas';
 import { comConvite } from '../../lib/convite';
@@ -66,6 +68,9 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
   const [showMenu, setShowMenu] = useState(false);
   const [captionExpanded, setCaptionExpanded] = useState(false);
   const [heartBurst, setHeartBurst] = useState(false);
+  const [toqueComentar, tocarComentar] = useToques();
+  const [toqueRepost, tocarRepost] = useToques();
+  const [toqueEnviar, tocarEnviar] = useToques();
   const lastTapAt = useRef(0);
   const touchStartX = useRef<number | null>(null);
   const commentInputRef = useRef<HTMLInputElement>(null);
@@ -417,17 +422,17 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
           </button>
           <button
             type="button"
-            onClick={() => commentInputRef.current?.focus()}
+            onClick={() => { tocarComentar(); commentInputRef.current?.focus(); }}
             className="w-11 h-11 flex items-center justify-center text-zinc-100 hover:text-zinc-400 cursor-pointer"
             aria-label="Comentar"
           >
-            <MessageCircle className="w-[26px] h-[26px] -scale-x-100" strokeWidth={1.9} />
+            <Reage gatilho={toqueComentar} movimento="balanco"><MessageCircle className="w-[26px] h-[26px] -scale-x-100" strokeWidth={1.9} /></Reage>
           </button>
-          <button type="button" onClick={() => setShareOpen(true)} className="w-11 h-11 flex items-center justify-center text-zinc-100 hover:text-zinc-400 cursor-pointer" aria-label="Repostar ou compartilhar" aria-haspopup="dialog">
-            <Repeat2 className="w-[26px] h-[26px]" strokeWidth={1.9} />
+          <button type="button" onClick={() => { tocarRepost(); setShareOpen(true); }} className="w-11 h-11 flex items-center justify-center text-zinc-100 hover:text-zinc-400 cursor-pointer" aria-label="Repostar ou compartilhar" aria-haspopup="dialog">
+            <Reage gatilho={toqueRepost} movimento="giro"><Repeat2 className="w-[26px] h-[26px]" strokeWidth={1.9} /></Reage>
           </button>
-          <button type="button" onClick={sharePost} className="w-11 h-11 flex items-center justify-center text-zinc-100 hover:text-zinc-400 cursor-pointer" aria-label="Enviar por WhatsApp e outros">
-            <Send className="w-[24px] h-[24px]" strokeWidth={1.9} />
+          <button type="button" onClick={() => { tocarEnviar(); sharePost(); }} className="w-11 h-11 flex items-center justify-center text-zinc-100 hover:text-zinc-400 cursor-pointer" aria-label="Enviar por WhatsApp e outros">
+            <Reage gatilho={toqueEnviar} movimento="voo"><Send className="w-[24px] h-[24px]" strokeWidth={1.9} /></Reage>
           </button>
         </div>
 
@@ -453,7 +458,7 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
       <div className="px-3.5 pb-4 space-y-1">
         {post.likesCount > 0 ? (
           <p className="text-[14px] font-bold text-zinc-50">
-            {post.likesCount.toLocaleString('pt-BR')} {post.likesCount === 1 ? 'curtida' : 'curtidas'}
+            <NumeroDeslizante valor={post.likesCount} /> {post.likesCount === 1 ? 'curtida' : 'curtidas'}
           </p>
         ) : (
           <p className="text-[14px] text-zinc-400">Seja o primeiro a curtir</p>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { NumeroDeslizante } from '../animados/NumeroDeslizante';
 import { useApp } from '../../context/AppContext';
 import { useChamada } from '../chamada/ChamadaProvider';
 import {
@@ -255,7 +256,7 @@ export const ProfileView: React.FC = () => {
                   onClick={() => stat.list && setFollowList(stat.list)}
                   className={`${stat.label === 'conexões' ? 'hidden sm:flex' : 'flex'} flex-col sm:flex-row sm:items-baseline sm:gap-1.5 items-center ${stat.list ? 'cursor-pointer hover:opacity-80' : 'cursor-default'}`}
                 >
-                  <span className="text-[17px] sm:text-base font-bold text-white tabular-nums">{stat.value.toLocaleString('pt-BR')}</span>
+                  <span className="text-[17px] sm:text-base font-bold text-white tabular-nums"><NumeroDeslizante valor={stat.value} /></span>
                   <span className="text-[13px] sm:text-[15px] text-zinc-400">{stat.label}</span>
                 </button>
               ))}

@@ -1,5 +1,6 @@
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import { LazyMotion, MotionConfig } from 'motion/react';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { reloadForNewVersion } from './lib/chunkReload';
 import '@fontsource-variable/plus-jakarta-sans/wght.css';
@@ -39,6 +40,10 @@ window.addEventListener('vite:preloadError', event => {
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
-    <App />
+    <MotionConfig reducedMotion="user">
+      <LazyMotion features={() => import('./lib/motionRecursos').then((r) => r.default)} strict>
+        <App />
+      </LazyMotion>
+    </MotionConfig>
   </ErrorBoundary>
 );
