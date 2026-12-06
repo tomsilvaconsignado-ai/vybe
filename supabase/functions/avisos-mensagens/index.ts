@@ -55,7 +55,12 @@ Deno.serve(async (req) => {
     });
     if (r.ok) {
       enviados++;
-      await banco.rpc('avisos_mensagens_registrar', { p_user: c.user_id, p_ate: c.ultima });
+      const { error: erroRegistro } = await banco.rpc('avisos_mensagens_registrar', { p_user: c.user_id, p_ate: c.ultima });
+      if (erroRegistro) {
+        // sem o registro, a mesma pessoa receberia o aviso de novo amanhã: para o lote
+        console.error('avisos-mensagens: registro', erroRegistro.message);
+        return Response.json({ candidatos: lista.length, enviados, falhas, erro: erroRegistro.message }, { status: 500 });
+      }
     } else {
       falhas++;
       console.error('avisos-mensagens: Resend', r.status, (await r.text()).slice(0, 200));

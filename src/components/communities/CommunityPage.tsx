@@ -9,6 +9,7 @@ import { CommunityFormModal } from './CommunityFormModal';
 import { ConvidarPessoas } from '../common/ConvidarPessoas';
 import { askConfirm, askText, notify } from '../common/Feedback';
 import { uploadPublicMedia } from '../../lib/supabase';
+import { reduzirFoto } from '../../lib/media';
 import { fetchPost } from '../../lib/social';
 import {
   ACCESS_INFO, cancelCommunityRequest, declineCommunityInvite, deleteCommunity, fetchCommunityBans, fetchCommunityMembers,
@@ -75,8 +76,10 @@ export const CommunityPage: React.FC<{ community: Community; aoVoltar: () => voi
     setPublicando(true);
     let urls: string[] = [];
     if (foto) {
-      const ext = foto.file.type === 'image/png' ? 'png' : foto.file.type === 'image/webp' ? 'webp' : 'jpg';
-      const { publicUrl, error } = await uploadPublicMedia(foto.file, `${currentUser.id}/${crypto.randomUUID()}.${ext}`);
+      let leve: File;
+      try { leve = await reduzirFoto(foto.file, 2048); }
+      catch (err) { notify(err instanceof Error ? err.message : 'Não foi possível processar a foto.'); setPublicando(false); return; }
+      const { publicUrl, error } = await uploadPublicMedia(leve, `${currentUser.id}/${crypto.randomUUID()}.jpg`, true);
       if (error || !publicUrl) { notify('Não foi possível enviar a foto.'); setPublicando(false); return; }
       urls = [publicUrl];
     }

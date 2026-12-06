@@ -2,6 +2,7 @@ import { supabase, uploadToBucket } from './supabase';
 import { DEFAULT_COVER } from './profiles';
 import { AlbumVisibility, MediaAlbum, MediaItem } from '../types';
 import { uploadPosterFor } from './videoPoster';
+import { reduzirFoto } from './media';
 
 // Fotos de cofre ficam no bucket privado e só são exibidas por link temporário
 const SIGNED_URL_SECONDS = 300;
@@ -91,8 +92,13 @@ export async function uploadAlbumItem(me: string, album: MediaAlbum, file: File,
     return error?.message ?? null;
   }
 
-  const path = `${me}/albums/${album.id}/${fileName}`;
-  const uploadError = await uploadToBucket('public-media', path, file);
+  // Álbum público: foto reduzida (o bucket público aceita até 10 MB e cada visita gasta tráfego)
+  let envio = file, path = `${me}/albums/${album.id}/${fileName}`;
+  if (type === 'image' && file.type !== 'image/gif') {
+    try { envio = await reduzirFoto(file, 2048); } catch (err) { return err instanceof Error ? err.message : 'Não foi possível processar a foto.'; }
+    if (envio !== file) path = path.replace(/\.[^.]+$/, '.jpg');
+  }
+  const uploadError = await uploadToBucket('public-media', path, envio, envio !== file);
   if (uploadError) return uploadError.message;
   if (type === 'video') await uploadPosterFor(file, path);
   const { data } = supabase.storage.from('public-media').getPublicUrl(path);

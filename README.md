@@ -35,7 +35,7 @@ Rede social moderna e sofisticada voltada exclusivamente para adultos maiores de
 ## 🛠 Stack Tecnológica
 
 - **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, Motion, Lucide React
-- **Backend:** Supabase (Postgres com RLS, Auth, Storage, Realtime). O `server.ts` (Express) apenas serve o app.
+- **Backend:** Supabase (Postgres com RLS, Auth, Storage, Realtime).
 - **Banco de Dados & Auth:** PostgreSQL + Supabase Auth + Supabase Storage (com Row Level Security)
 - **Segurança:** Row Level Security em todas as tabelas, cofres em bucket privado com links temporários, arquivos criptografados em repouso pelo Supabase, MFA obrigatório para a equipe administrativa e exclusão de conta conforme a LGPD.
 
@@ -48,10 +48,8 @@ vybe/
 ├── .env.example                  # Variáveis de ambiente documentadas
 ├── .gitignore                    # Regras para exclusão de arquivos no Git
 ├── index.html                    # Entry point HTML com metadados +18
-├── metadata.json                 # Metadados da aplicação
 ├── package.json                  # Dependências e scripts npm
 ├── README.md                     # Documentação completa do projeto
-├── server.ts                     # Servidor Express (dev com Vite / produção estática)
 ├── tsconfig.json                 # Configuração do TypeScript
 ├── vite.config.ts                # Configuração do Vite e Tailwind CSS v4
 │
@@ -264,12 +262,6 @@ O site fica em `https://vybelog.com.br/` (o endereço antigo `tomsilvaconsignado
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
 4. Clique em **Deploy**. A Vercel executará `npm run build` e publicará o site instantaneamente.
-
-### Opção B: Render / Railway / Fly.io (Para Full-Stack com Express / server.ts)
-1. Crie uma nova aplicação Web Service apontando para o repositório GitHub.
-2. Defina o comando de build: `npm install && npm run build`
-3. Defina o comando de inicialização: `npm start` (executa `tsx server.ts`)
-4. Configure as variáveis de ambiente no painel do serviço.
 
 ---
 

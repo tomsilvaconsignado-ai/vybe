@@ -2589,7 +2589,7 @@ CREATE POLICY "ads_manage" ON public.ads FOR ALL TO authenticated
 -- Caminhos: public-media/<uid>/...   private-vaults/<owner_uid>/<album_id>/...
 -- ==============================================================================
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-VALUES ('public-media', 'public-media', true, 20971520,
+VALUES ('public-media', 'public-media', true, 10485760,
         ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/quicktime'])
 ON CONFLICT (id) DO UPDATE SET public = true, file_size_limit = EXCLUDED.file_size_limit,
   allowed_mime_types = EXCLUDED.allowed_mime_types;
@@ -7357,3 +7357,89 @@ END;
 $$;
 REVOKE EXECUTE ON FUNCTION public.ao_vivo_registrar_clique(TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.ao_vivo_registrar_clique(TEXT) TO authenticated;
+
+-- =====================================================================
+-- 34. Mídia apagada sai do ar (publicações e stories)
+-- =====================================================================
+-- O bucket public-media é público: apagar só a linha deixava a foto abrindo pelo link. Ao apagar uma
+-- publicação ou story, o caminho do arquivo entra em midia_para_apagar; stories vencidos há mais de
+-- 1 dia também entram. A limpeza diária (Edge Function limpar-verificacoes, chave de serviço) só remove
+-- o arquivo se nenhuma outra linha usar o mesmo link (ex.: story feito a partir de uma publicação).
+ALTER TABLE public.stories ADD COLUMN IF NOT EXISTS midia_limpa BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS public.midia_para_apagar (
+  caminho TEXT PRIMARY KEY,
+  criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.midia_para_apagar ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.midia_para_apagar FROM PUBLIC, anon, authenticated;
+
+-- Caminho dentro do bucket a partir do link público; NULL se não for mídia do app
+CREATE OR REPLACE FUNCTION public.caminho_da_midia(u TEXT) RETURNS TEXT LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN coalesce(u, '') <> '' AND public.is_app_media_url(u)
+    THEN nullif(split_part(substr(u, length(public.app_media_prefix()) + 1), '?', 1), '') END
+$$;
+
+CREATE OR REPLACE FUNCTION public.midia_marcar_para_apagar() RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF TG_TABLE_NAME = 'posts' THEN
+    INSERT INTO public.midia_para_apagar (caminho)
+      SELECT c FROM (SELECT public.caminho_da_midia(u) AS c FROM unnest(OLD.media_urls) AS u) x WHERE c IS NOT NULL
+      ON CONFLICT DO NOTHING;
+  ELSIF OLD.post_id IS NULL AND NOT OLD.midia_limpa AND public.caminho_da_midia(OLD.media_url) IS NOT NULL THEN
+    INSERT INTO public.midia_para_apagar (caminho) VALUES (public.caminho_da_midia(OLD.media_url)) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS midia_para_apagar ON public.posts;
+CREATE TRIGGER midia_para_apagar AFTER DELETE ON public.posts FOR EACH ROW EXECUTE FUNCTION public.midia_marcar_para_apagar();
+DROP TRIGGER IF EXISTS midia_para_apagar ON public.stories;
+CREATE TRIGGER midia_para_apagar AFTER DELETE ON public.stories FOR EACH ROW EXECUTE FUNCTION public.midia_marcar_para_apagar();
+
+-- Stories vencidos há mais de 1 dia (a linha fica para os números do painel; só o arquivo sai)
+CREATE OR REPLACE FUNCTION public.midia_stories_vencidos() RETURNS INTEGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE n INTEGER;
+BEGIN
+  WITH v AS (
+    UPDATE public.stories SET midia_limpa = true
+     WHERE NOT midia_limpa AND post_id IS NULL AND expires_at < now() - INTERVAL '1 day'
+    RETURNING public.caminho_da_midia(media_url) AS c
+  )
+  INSERT INTO public.midia_para_apagar (caminho) SELECT c FROM v WHERE c IS NOT NULL ON CONFLICT DO NOTHING;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END;
+$$;
+
+-- Próximos da fila, dizendo se o link ainda aparece em alguma linha (aí o arquivo fica)
+CREATE OR REPLACE FUNCTION public.midia_para_apagar_lote(p_limit INTEGER DEFAULT 300)
+RETURNS TABLE (caminho TEXT, em_uso BOOLEAN) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  WITH usados AS (
+    SELECT public.caminho_da_midia(u) AS c FROM public.posts, unnest(media_urls) AS u
+    UNION SELECT public.caminho_da_midia(media_url) FROM public.stories WHERE expires_at > now() - INTERVAL '1 day'
+    UNION SELECT public.caminho_da_midia(url) FROM public.album_items
+    UNION SELECT public.caminho_da_midia(cover_url) FROM public.albums
+    UNION SELECT public.caminho_da_midia(avatar_url) FROM public.profiles
+    UNION SELECT public.caminho_da_midia(cover_url) FROM public.profiles
+    UNION SELECT public.caminho_da_midia(avatar_url) FROM public.joint_partners
+    UNION SELECT public.caminho_da_midia(cover_url) FROM public.communities
+    UNION SELECT public.caminho_da_midia(cover_url) FROM public.events
+    UNION SELECT public.caminho_da_midia(image_url) FROM public.ads
+    UNION SELECT public.caminho_da_midia(media_url) FROM public.messages WHERE media_url LIKE 'https://%'
+  )
+  SELECT m.caminho, EXISTS (SELECT 1 FROM usados WHERE usados.c = m.caminho)
+    FROM public.midia_para_apagar m ORDER BY m.criado_em LIMIT p_limit
+$$;
+
+CREATE OR REPLACE FUNCTION public.midia_apagada(p_caminhos TEXT[]) RETURNS VOID
+LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+  DELETE FROM public.midia_para_apagar WHERE caminho = ANY(p_caminhos)
+$$;
+
+REVOKE ALL ON FUNCTION public.caminho_da_midia(TEXT), public.midia_stories_vencidos(), public.midia_para_apagar_lote(INTEGER),
+  public.midia_apagada(TEXT[]), public.midia_marcar_para_apagar() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.midia_stories_vencidos(), public.midia_para_apagar_lote(INTEGER), public.midia_apagada(TEXT[])
+  TO service_role;

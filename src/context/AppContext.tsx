@@ -705,19 +705,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!me) return;
 
     const recargaStatus: Record<string, number> = {};
+    // Várias mensagens seguidas viram uma recarga só (antes: 3 consultas por mensagem)
+    const novas = { conversas: new Set<string>(), recebida: false, timer: 0 };
+    const recarregarNovas = () => {
+      const { conversas, recebida } = novas;
+      novas.conversas = new Set();
+      novas.recebida = false;
+      conversas.forEach(id => {
+        if (conversationMessagesRef.current[id]) loadConversationMessagesRef.current(id);
+      });
+      if (recebida) markMessagesDelivered();
+      refreshConversationsRef.current();
+    };
     const channel = supabase
       .channel(`vybe-live-${me}`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, payload => {
         const row = payload.new as { conversation_id: string; sender_id?: string };
-        if (conversationMessagesRef.current[row.conversation_id]) {
-          loadConversationMessagesRef.current(row.conversation_id);
-        }
-        if (row.sender_id !== me) markMessagesDelivered();
+        novas.conversas.add(row.conversation_id);
+        if (row.sender_id !== me) novas.recebida = true;
+        window.clearTimeout(novas.timer);
+        novas.timer = window.setTimeout(recarregarNovas, 300);
         if (row.sender_id !== me && conversaNaTelaRef.current === row.conversation_id) {
           // chegou na conversa que está aberta: o aviso não fica pendente
           setTimeout(() => markConversationNotificationsRead(row.conversation_id), 800);
         }
-        refreshConversationsRef.current();
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, payload => {
         // entregue / visualizada: atualiza as confirmações da conversa aberta
@@ -748,6 +759,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       .subscribe();
 
     return () => {
+      window.clearTimeout(novas.timer);
       supabase.removeChannel(channel);
     };
   }, [currentUser.id]);

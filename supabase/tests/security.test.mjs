@@ -1657,5 +1657,35 @@ console.log('\nAo vivo (sites parceiros)');
   await expectFail('membro não muda a lista de parceiros', g, `UPDATE app_settings SET value = '[]' WHERE key = 'public.ao_vivo'`);
 }
 
+console.log('\nMídia apagada sai do ar');
+{
+  const P = 'https://efztrffuovqxmkodpbkx.supabase.co/storage/v1/object/public/public-media/';
+  const k = '00000000-0000-0000-0000-00000000b0b1';
+  await db.query(`INSERT INTO auth.users VALUES ($1,'kai@x.com',$2,now())`, [k, meta('kaimidia')]);
+  const foto = `${k}/posts/um.v2.jpg`, video = `${k}/stories/dois.mp4`, perfil = `${k}/profile/avatar.jpg`;
+  r = await expectOk('publica com foto', k, `INSERT INTO posts (user_id, content, media_urls) VALUES ($1, 'x', ARRAY[$2, $3]) RETURNING id`, [k, P + foto, P + perfil]);
+  const post = r?.rows[0].id;
+  r = await expectOk('publica story', k, `INSERT INTO stories (user_id, media_url, media_type) VALUES ($1, $2, 'video') RETURNING id`, [k, P + video]);
+  const story = r?.rows[0].id;
+  await db.query(`UPDATE profiles SET avatar_url = $2 WHERE id = $1`, [k, P + perfil]);
+  await expectOk('apaga a publicação', k, `DELETE FROM posts WHERE id = $1`, [post]);
+  await expectOk('apaga o story', k, `DELETE FROM stories WHERE id = $1`, [story]);
+  r = await db.query(`SELECT * FROM midia_para_apagar_lote(50) ORDER BY caminho`);
+  const fila = Object.fromEntries(r.rows.map(x => [x.caminho, x.em_uso]));
+  fila[foto] === false && fila[video] === false ? ok('arquivos da publicação e do story entram na fila') : bad('fila: ' + JSON.stringify(fila));
+  fila[perfil] === true ? ok('arquivo ainda usado (foto de perfil) fica protegido') : bad('em uso: ' + JSON.stringify(fila));
+  await db.query(`INSERT INTO stories (user_id, media_url, expires_at, created_at) VALUES ($1, $2, now() - interval '2 days', now() - interval '3 days')`, [k, P + `${k}/stories/velho.jpg`]);
+  r = await db.query(`SELECT midia_stories_vencidos() AS n`);
+  r.rows[0].n >= 1 ? ok('story vencido há mais de 1 dia entra na fila') : bad('vencidos: ' + r.rows[0].n);
+  r = await db.query(`SELECT midia_stories_vencidos() AS n`);
+  r.rows[0].n === 0 ? ok('story vencido entra uma vez só') : bad('repetiu: ' + r.rows[0].n);
+  await expectFail('membro não lê a fila', k, `SELECT * FROM midia_para_apagar`);
+  await expectFail('membro não chama o lote', k, `SELECT * FROM midia_para_apagar_lote(10)`);
+  await expectFail('membro não esvazia a fila', k, `SELECT midia_apagada(ARRAY[$1])`, [foto]);
+  await db.query(`SELECT midia_apagada(ARRAY[$1, $2])`, [foto, video]);
+  r = await db.query(`SELECT count(*)::int n FROM midia_para_apagar WHERE caminho IN ($1, $2)`, [foto, video]);
+  r.rows[0].n === 0 ? ok('fila esvazia depois da limpeza') : bad('sobrou: ' + r.rows[0].n);
+}
+
 console.log(failures ? `\n${failures} FALHA(S)` : '\nTodos os testes passaram');
 process.exit(failures ? 1 : 0);

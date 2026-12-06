@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Sair da lista de e-mails — Vybelog</title>
+<style>
+  body { margin: 0; background: #08060c; font-family: Arial, Helvetica, sans-serif; color: #e4e4e7; display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+  .caixa { max-width: 440px; background: #110c1c; border: 1px solid #3b1f5e; border-radius: 20px; padding: 32px; text-align: center; }
+  .marca { font-size: 22px; font-weight: 900; letter-spacing: 2px; color: #f2a5b8; margin-bottom: 16px; }
+  h1 { font-size: 19px; color: #fff; margin: 0 0 12px; }
+  p { margin: 0 0 20px; line-height: 1.6; }
+  button { background: #c026d3; color: #fff; border: 0; border-radius: 12px; padding: 12px 24px; font-weight: bold; font-size: 15px; cursor: pointer; margin-bottom: 20px; }
+  a { color: #c4b5fd; }
+</style>
+</head>
+<body>
+<div class="caixa">
+  <div class="marca">Vybelog</div>
+  <h1 id="titulo">Sair da lista de e-mails?</h1>
+  <p id="texto">Você deixa de receber comunicados do Vybelog por e-mail. Os e-mails da sua conta (senha, confirmação) continuam funcionando.</p>
+  <form id="form" method="post" hidden><input type="hidden" name="confirmar" value="1"><button type="submit">Confirmar saída</button></form>
+  <a href="/">Ir para o Vybelog</a>
+</div>
+<script>
+  var q = new URLSearchParams(location.search);
+  var titulo = document.getElementById('titulo'), texto = document.getElementById('texto'), form = document.getElementById('form');
+  if (q.get('ok')) {
+    titulo.textContent = 'Pronto, você saiu da lista';
+    texto.textContent = 'Você não vai mais receber comunicados do Vybelog por e-mail. Os e-mails da sua conta (senha, confirmação) continuam funcionando.';
+  } else if (q.get('erro') === 'servidor') {
+    titulo.textContent = 'Não foi possível concluir';
+    texto.textContent = 'Tente de novo em alguns minutos pelo link do e-mail.';
+  } else if (q.get('e') && q.get('t') && !q.get('erro')) {
+    form.action = 'https://efztrffuovqxmkodpbkx.supabase.co/functions/v1/descadastrar?e=' + encodeURIComponent(q.get('e')) + '&t=' + encodeURIComponent(q.get('t'));
+    form.hidden = false;
+  } else {
+    titulo.textContent = 'Link inválido';
+    texto.textContent = 'Este link de descadastro não é válido. Use o link do e-mail mais recente.';
+  }
+</script>
+</body>
+</html>
