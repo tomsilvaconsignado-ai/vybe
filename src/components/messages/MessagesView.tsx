@@ -601,7 +601,7 @@ export const MessagesView: React.FC = () => {
                   </h3>
                   <p className="text-[12px] text-zinc-400 truncate">
                     {outroDigitando ? (
-                      <span className="text-fuchsia-300 font-semibold">digitando…</span>
+                      <span className="texto-brilho font-semibold">digitando…</span>
                     ) : isOnline(otherParticipant.id) ? (
                       <span className="text-emerald-400 font-semibold">Online agora</span>
                     ) : otherParticipant.lastActive && canSeeActivity({}) ? (

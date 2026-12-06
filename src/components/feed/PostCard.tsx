@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NumeroDeslizante } from '../animados/NumeroDeslizante';
 import { Reage, useToques } from '../animados/Reage';
+import { FotoAmpliada } from '../animados/FotoAmpliada';
 import { useApp } from '../../context/AppContext';
 import { linkDaPublicacao } from '../../lib/rotas';
 import { comConvite } from '../../lib/convite';
@@ -68,6 +69,11 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
   const [showMenu, setShowMenu] = useState(false);
   const [captionExpanded, setCaptionExpanded] = useState(false);
   const [heartBurst, setHeartBurst] = useState(false);
+  const [fotoAmpliada, setFotoAmpliada] = useState<number | null>(null);
+  const caixaMidia = useRef<HTMLDivElement>(null);
+  const esperaToque = useRef<number | undefined>(undefined);
+  const arrastou = useRef(false);
+  useEffect(() => () => window.clearTimeout(esperaToque.current), []);
   const [toqueComentar, tocarComentar] = useToques();
   const [toqueRepost, tocarRepost] = useToques();
   const [toqueEnviar, tocarEnviar] = useToques();
@@ -101,6 +107,8 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
   // Dois toques na foto curtem (nunca descurtem), como no Instagram
   const handleMediaTap = () => {
     const now = Date.now();
+    window.clearTimeout(esperaToque.current);
+    if (arrastou.current) { arrastou.current = false; return; }
     if (now - lastTapAt.current < 300) {
       if (!post.likedByCurrentUser) toggleLikePost(post.id);
       setHeartBurst(true);
@@ -108,6 +116,7 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
       lastTapAt.current = 0;
     } else {
       lastTapAt.current = now;
+      if (!isVideo) esperaToque.current = window.setTimeout(() => setFotoAmpliada(activeMediaIndex), 300);
     }
   };
 
@@ -146,7 +155,8 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
 
   return (
     <article
-      className="border-b border-white/[0.06] sm:border sm:rounded-2xl sm:overflow-hidden sm:bg-white/[0.015]"
+      className={`border-b border-white/[0.06] sm:border sm:rounded-2xl sm:overflow-hidden sm:bg-white/[0.015] ${position ? 'post-entra' : ''}`}
+      style={position && position <= 5 ? { animationDelay: `${(position - 1) * 70}ms` } : undefined}
       aria-label={`Publicação de @${post.user.username}`}
       aria-posinset={position}
       aria-setsize={total}
@@ -269,13 +279,14 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
       {/* Mídia: toque duplo curte, arrastar troca de foto */}
       {hasMedia && (
         <div
-          className="relative aspect-[4/5] w-full bg-black overflow-hidden group select-none"
+          ref={caixaMidia}
+          className={`relative aspect-[4/5] w-full bg-black overflow-hidden group select-none ${isVideo ? '' : 'cursor-zoom-in'}`}
           onClick={handleMediaTap}
-          onTouchStart={e => { touchStartX.current = e.touches[0].clientX; }}
+          onTouchStart={e => { touchStartX.current = e.touches[0].clientX; arrastou.current = false; }}
           onTouchEnd={e => {
             if (touchStartX.current === null) return;
             const dx = e.changedTouches[0].clientX - touchStartX.current;
-            if (Math.abs(dx) > 40) goTo(activeMediaIndex + (dx < 0 ? 1 : -1));
+            if (Math.abs(dx) > 40) { goTo(activeMediaIndex + (dx < 0 ? 1 : -1)); arrastou.current = true; }
             touchStartX.current = null;
           }}
         >
@@ -540,6 +551,15 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
         </form>
       </div>
       {shareOpen && <RepostSheet post={post} onClose={() => setShareOpen(false)} onShareOutside={sharePost} />}
+      {fotoAmpliada !== null && post.mediaUrls[fotoAmpliada] && (
+        <FotoAmpliada
+          urlLeve={feedVersionUrl(post.mediaUrls[fotoAmpliada]) ?? post.mediaUrls[fotoAmpliada]}
+          urlOriginal={post.mediaUrls[fotoAmpliada]}
+          alt={`Foto publicada por @${post.user.username}`}
+          origem={() => caixaMidia.current?.getBoundingClientRect() ?? null}
+          aoFechar={() => setFotoAmpliada(null)}
+        />
+      )}
     </article>
   );
 };

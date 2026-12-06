@@ -107,7 +107,10 @@ export const FeedView: React.FC = () => {
       </div>
 
       {/* Filtros do feed: abas com sublinhado de luz que desliza */}
-      <div className="sticky top-[calc(49px+max(0.5rem,env(safe-area-inset-top)))] z-20 bg-fundo/85 backdrop-blur-xl border-b border-white/[0.06] mb-1 sm:mb-4">
+      <div className="sticky top-[calc(49px+max(0.5rem,env(safe-area-inset-top)))] z-20 mb-1 sm:mb-4">
+        {/* fora da barra: dentro de um elemento com desfoque, o desfoque da faixa não enxerga as publicações */}
+        <div className="desfoque-progressivo" aria-hidden><span /><span /><span /></div>
+        <div className="bg-fundo/85 backdrop-blur-xl border-b border-white/[0.06]">
         <div className="relative grid grid-cols-4" role="group" aria-label="Filtrar o feed">
           {filtros.map(f => (
             <button
@@ -125,6 +128,7 @@ export const FeedView: React.FC = () => {
             className="luz-ativa absolute bottom-0 h-[2px] w-[14%] rounded-full transition-[left] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
             style={{ left: `${filtroAtivo * 25 + 5.5}%` }}
           />
+        </div>
         </div>
       </div>
 

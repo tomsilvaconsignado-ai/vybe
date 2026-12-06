@@ -457,3 +457,20 @@ video {
   .anel-neon, .curtida-pulo, .coracao-explode, .faisca, .msg-entra, .carta-desejo { animation: none !important; }
   .coracao-explode, .faisca { display: none; }
 }
+
+/* ---------- efeitos no estilo do Motion Primitives */
+/* publicações entram em sequência curta ao abrir o feed (só antes de começar: depois não fica transform no card) */
+.post-entra { animation: post-entra 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+@keyframes post-entra { from { opacity: 0; transform: translateY(14px); } }
+/* desfoque progressivo por baixo da barra do feed: mais forte junto da barra, some aos poucos */
+.desfoque-progressivo { position: absolute; left: 0; right: 0; top: 100%; height: 28px; pointer-events: none;
+  background: linear-gradient(to bottom, rgb(8 6 12 / 0.55), transparent); }
+.desfoque-progressivo > span { position: absolute; inset: 0; }
+.desfoque-progressivo > span:nth-child(1) { backdrop-filter: blur(1px); -webkit-backdrop-filter: blur(1px); mask-image: linear-gradient(to bottom, #000 40%, transparent); }
+.desfoque-progressivo > span:nth-child(2) { backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); mask-image: linear-gradient(to bottom, #000 15%, transparent 65%); }
+.desfoque-progressivo > span:nth-child(3) { backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px); mask-image: linear-gradient(to bottom, #000, transparent 35%); }
+/* brilho que corre pelo texto ("digitando…") */
+.texto-brilho { background-image: linear-gradient(100deg, #f0abfc 35%, #fff 50%, #f0abfc 65%); background-size: 250% 100%;
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: texto-brilho 1.6s linear infinite; }
+@keyframes texto-brilho { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .post-entra, .texto-brilho { animation: none; } }
