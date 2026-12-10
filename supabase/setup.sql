@@ -6845,7 +6845,7 @@ RETURNS TEXT LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE
     WHEN p_type = 'follow' THEN 'follows'
     WHEN p_type IN ('like', 'comment_like', 'repost', 'story_share', 'story_reaction') THEN 'likes'
-    WHEN p_type IN ('comment', 'event_comment', 'story_comment') THEN 'comments'
+    WHEN p_type IN ('comment', 'event_comment', 'story_comment', 'story_resposta') THEN 'comments'
     WHEN p_type = 'comment_reply' THEN 'replies'
     WHEN p_type IN ('mention', 'story_tag') THEN 'mentions'
     WHEN p_type IN ('message', 'message_request', 'message_reaction') THEN 'messages'
@@ -6866,7 +6866,7 @@ RETURNS TEXT LANGUAGE sql IMMUTABLE SET search_path = public, extensions, pg_tem
     WHEN p_ref IS NULL OR p_ref = '' THEN '/notificacoes'
     WHEN p_type IN ('like', 'comment', 'comment_reply', 'mention', 'comment_like', 'repost') THEN '/publicacao/' || split_part(p_ref, '#', 1)
       || CASE WHEN position('#' IN p_ref) > 0 THEN '?comentario=' || split_part(p_ref, '#', 2) ELSE '' END
-    WHEN p_type IN ('story_tag', 'story_share', 'story_reaction', 'story_comment') THEN '/?story=' || p_ref
+    WHEN p_type IN ('story_tag', 'story_share', 'story_reaction', 'story_comment', 'story_resposta') THEN '/?story=' || p_ref
     WHEN p_type IN ('follow', 'connection_request', 'connection_accepted') THEN '/perfil/' || p_ref
     WHEN p_type IN ('message', 'message_request', 'message_reaction') THEN '/mensagens/' || p_ref
     WHEN p_type LIKE 'event\_%' THEN '/eventos/' || p_ref
@@ -6908,6 +6908,7 @@ BEGIN
     WHEN p_type = 'story_tag' THEN jsonb_build_object('t', 'Você foi marcado!', 'b', coalesce(quem || ' marcou você em um story.', 'Marcaram você em um story.'))
     WHEN p_type = 'story_reaction' THEN jsonb_build_object('t', 'Reação no seu story!', 'b', coalesce(quem || ' reagiu ao seu story.', 'Alguém reagiu ao seu story.'))
     WHEN p_type = 'story_comment' THEN jsonb_build_object('t', 'Comentário no seu story!', 'b', coalesce(quem || ' comentou no seu story.', 'Comentaram no seu story.'))
+    WHEN p_type = 'story_resposta' THEN jsonb_build_object('t', 'Resposta no seu story!', 'b', coalesce(quem || ' respondeu a pergunta do seu story.', 'Responderam a pergunta do seu story.'))
     ELSE jsonb_build_object('t', 'Vybelog', 'b', 'Você tem uma nova notificação.')
   END;
 END;
@@ -7462,3 +7463,94 @@ REVOKE ALL ON FUNCTION public.caminho_da_midia(TEXT), public.midia_stories_venci
   public.midia_apagada(TEXT[]), public.midia_marcar_para_apagar() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.midia_stories_vencidos(), public.midia_para_apagar_lote(INTEGER), public.midia_apagada(TEXT[])
   TO service_role;
+
+-- ==============================================================================
+-- 35. Enquete e pergunta no story, comentário fixado na publicação
+-- ==============================================================================
+
+-- Um adesivo por story: {"tipo":"enquete","pergunta":"...","opcoes":["Sim","Não"]} ou {"tipo":"pergunta","pergunta":"..."}
+ALTER TABLE public.stories ADD COLUMN IF NOT EXISTS sticker JSONB;
+ALTER TABLE public.stories DROP CONSTRAINT IF EXISTS stories_sticker_valido;
+ALTER TABLE public.stories ADD CONSTRAINT stories_sticker_valido CHECK (
+  sticker IS NULL
+  OR (sticker ->> 'tipo' = 'pergunta' AND char_length(trim(sticker ->> 'pergunta')) BETWEEN 1 AND 80)
+  OR (sticker ->> 'tipo' = 'enquete' AND char_length(trim(sticker ->> 'pergunta')) BETWEEN 1 AND 80
+      AND jsonb_typeof(sticker -> 'opcoes') = 'array' AND jsonb_array_length(sticker -> 'opcoes') = 2
+      AND char_length(trim(sticker -> 'opcoes' ->> 0)) BETWEEN 1 AND 30
+      AND char_length(trim(sticker -> 'opcoes' ->> 1)) BETWEEN 1 AND 30)
+);
+
+-- Resposta de quem vê: voto (0/1) na enquete ou texto na pergunta; uma por pessoa, pode trocar
+CREATE TABLE IF NOT EXISTS public.story_respostas (
+  story_id UUID NOT NULL REFERENCES public.stories(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  opcao SMALLINT CHECK (opcao IN (0, 1)),
+  texto VARCHAR(300) CHECK (char_length(trim(texto)) > 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (story_id, user_id),
+  CHECK ((opcao IS NULL) <> (texto IS NULL))
+);
+ALTER TABLE public.story_respostas ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.story_respostas FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.story_respostas TO authenticated;
+
+-- só responde quem vê o story (a política de stories cobre expirado, bloqueio e "só conexões"),
+-- nunca o próprio dono, e no formato do adesivo
+CREATE OR REPLACE FUNCTION public.story_resposta_cabe(p_story UUID, p_opcao SMALLINT, p_texto TEXT)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY INVOKER SET search_path = public AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.stories s
+     WHERE s.id = p_story AND s.user_id <> (SELECT auth.uid()) AND s.expires_at > now()
+       AND CASE s.sticker ->> 'tipo' WHEN 'enquete' THEN p_opcao IS NOT NULL WHEN 'pergunta' THEN p_texto IS NOT NULL ELSE false END)
+$$;
+
+DROP POLICY IF EXISTS "story_respostas_select" ON public.story_respostas;
+CREATE POLICY "story_respostas_select" ON public.story_respostas FOR SELECT TO authenticated
+  USING (user_id = (SELECT auth.uid())
+    OR (EXISTS (SELECT 1 FROM public.stories s WHERE s.id = story_id AND s.user_id = (SELECT auth.uid()))
+        AND NOT public.is_blocked_between(user_id, (SELECT auth.uid()))));
+DROP POLICY IF EXISTS "story_respostas_insert" ON public.story_respostas;
+CREATE POLICY "story_respostas_insert" ON public.story_respostas FOR INSERT TO authenticated
+  WITH CHECK (user_id = (SELECT auth.uid()) AND public.can_interact() AND public.story_resposta_cabe(story_id, opcao, texto));
+DROP POLICY IF EXISTS "story_respostas_update" ON public.story_respostas;
+CREATE POLICY "story_respostas_update" ON public.story_respostas FOR UPDATE TO authenticated
+  USING (user_id = (SELECT auth.uid()))
+  WITH CHECK (user_id = (SELECT auth.uid()) AND public.story_resposta_cabe(story_id, opcao, texto));
+DROP POLICY IF EXISTS "story_respostas_delete" ON public.story_respostas;
+CREATE POLICY "story_respostas_delete" ON public.story_respostas FOR DELETE TO authenticated
+  USING (user_id = (SELECT auth.uid()) OR EXISTS (SELECT 1 FROM public.stories s WHERE s.id = story_id AND s.user_id = (SELECT auth.uid())));
+
+-- Placar da enquete: só para o dono e para quem já votou (votos são anônimos para os demais)
+CREATE OR REPLACE FUNCTION public.story_enquete_placar(p_story UUID)
+RETURNS TABLE (opcao SMALLINT, total INTEGER) LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT o.opcao, (SELECT count(*)::int FROM public.story_respostas r WHERE r.story_id = p_story AND r.opcao = o.opcao)
+    FROM (VALUES (0::smallint), (1::smallint)) AS o(opcao)
+   WHERE EXISTS (SELECT 1 FROM public.stories s WHERE s.id = p_story AND s.user_id = auth.uid())
+      OR EXISTS (SELECT 1 FROM public.story_respostas r WHERE r.story_id = p_story AND r.user_id = auth.uid() AND r.opcao IS NOT NULL)
+$$;
+REVOKE EXECUTE ON FUNCTION public.story_enquete_placar(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.story_enquete_placar(UUID) TO authenticated;
+
+-- Resposta à pergunta avisa o dono (voto em enquete não avisa, para não lotar a central)
+CREATE OR REPLACE FUNCTION public.notify_story_resposta() RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  dono UUID;
+  nome TEXT;
+BEGIN
+  IF NEW.texto IS NULL THEN RETURN NULL; END IF;
+  SELECT user_id INTO dono FROM public.stories WHERE id = NEW.story_id;
+  SELECT display_name INTO nome FROM public.profiles WHERE id = NEW.user_id;
+  INSERT INTO public.notifications (user_id, actor_id, type, title, message, reference_id, dedupe_key)
+  VALUES (dono, NEW.user_id, 'story_resposta', 'Responderam a pergunta do seu story', coalesce(nome, 'Alguém') || ' respondeu a pergunta do seu story.',
+          NEW.story_id::text, 'story_resposta:' || NEW.story_id || ':' || NEW.user_id)
+  ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS notify_story_resposta ON public.story_respostas;
+CREATE TRIGGER notify_story_resposta AFTER INSERT ON public.story_respostas
+  FOR EACH ROW EXECUTE FUNCTION public.notify_story_resposta();
+
+-- Comentário fixado pelo autor da publicação (o app só mostra se o comentário ainda existe nela)
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS pinned_comment_id UUID;

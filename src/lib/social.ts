@@ -285,7 +285,8 @@ export function mapPostRow(row: any, me: string): Post {
     createdAtIso: row.created_at,
     visibility: row.visibility,
     communityId: row.community_id ?? undefined,
-    allowReposts: row.allow_reposts ?? true
+    allowReposts: row.allow_reposts ?? true,
+    pinnedCommentId: row.pinned_comment_id ?? undefined
   };
 }
 
@@ -416,6 +417,27 @@ export async function setSave(me: string, postId: string, save: boolean) {
     ? await supabase.from('post_saves').insert({ post_id: postId, user_id: me })
     : await supabase.from('post_saves').delete().eq('post_id', postId).eq('user_id', me);
   return error?.message ?? null;
+}
+
+/** Fixa (ou solta, com null) um comentário na minha publicação */
+export async function fixarComentario(postId: string, commentId: string | null) {
+  const { error } = await supabase.from('posts').update({ pinned_comment_id: commentId }).eq('id', postId);
+  return error?.message ?? null;
+}
+
+/** Publicações que salvei, da mais recente para a mais antiga (as que deixei de poder ver ficam de fora) */
+export async function fetchSavedPosts(me: string): Promise<Post[]> {
+  const { data: salvos, error } = await supabase
+    .from('post_saves')
+    .select('post_id')
+    .eq('user_id', me)
+    .order('created_at', { ascending: false })
+    .limit(60);
+  if (error || !salvos?.length) return [];
+  const ids = salvos.map(s => s.post_id as string);
+  const { data } = await supabase.from('posts').select(POST_SELECT).in('id', ids);
+  const porId = new Map((data ?? []).map((row: any) => [row.id as string, mapPostRow(row, me)]));
+  return ids.map(id => porId.get(id)).filter((p): p is Post => Boolean(p));
 }
 
 export async function insertComment(me: string, postId: string, content: string, parentId?: string) {

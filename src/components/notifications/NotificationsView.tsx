@@ -70,6 +70,7 @@ export const NotificationsView: React.FC = () => {
       case 'story_share':
       case 'story_reaction':
       case 'story_comment':
+      case 'story_resposta':
         return <CircleDashed className="w-4 h-4 text-fuchsia-400" />;
       case 'video_call_missed':
         return <PhoneMissed className="w-4 h-4 text-rose-400" />;

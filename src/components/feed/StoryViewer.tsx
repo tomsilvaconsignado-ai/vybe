@@ -4,8 +4,10 @@ import { useApp } from '../../context/AppContext';
 import { StoryGroup } from '../../types';
 import {
   deleteStory, fetchStoryViewers, markStoryViewed, REACOES_STORY, reagirAoStory, fetchStoryComments,
-  comentarNoStory, apagarComentarioDoStory, fetchStoryReactions, removerMarcacao, type StoryComment
+  comentarNoStory, apagarComentarioDoStory, fetchStoryReactions, removerMarcacao, type StoryComment,
+  responderStory, placarEnquete, fetchRespostasStory, type RespostaStory
 } from '../../lib/stories';
+import { AdesivoStory } from './AdesivoStory';
 import { notify, askConfirm } from '../common/Feedback';
 import { posterOf } from '../../lib/videoPoster';
 
@@ -41,6 +43,11 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
   const [digitando, setDigitando] = useState(false);
   const [minhaReacao, setMinhaReacao] = useState<Record<string, string | undefined>>({});
   const [semMarcacao, setSemMarcacao] = useState<Set<string>>(new Set());
+  // enquete/pergunta: placar, minha resposta (enquanto a lista não recarrega) e respostas (dono)
+  const [placar, setPlacar] = useState<[number, number] | null>(null);
+  const [minhaResposta, setMinhaResposta] = useState<Record<string, { opcao?: number; texto?: string }>>({});
+  const [respostas, setRespostas] = useState<RespostaStory[] | null>(null);
+  const [painelRespostas, setPainelRespostas] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   // Toque curto navega; segurar só pausa (como no Instagram)
   const pressStartedAt = useRef(0);
@@ -49,7 +56,7 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
   const story = group?.stories[storyIndex];
   const isMine = group?.userId === currentUser.id;
   // painel aberto ou digitando: o story para de andar
-  const parado = paused || !!viewers || !!comments || digitando;
+  const parado = paused || !!viewers || !!comments || digitando || painelRespostas;
 
   const next = () => {
     if (!group) return;
@@ -69,7 +76,14 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
     setViewers(null);
     setComments(null);
     setTexto('');
+    setPlacar(null);
+    setRespostas(null);
+    setPainelRespostas(false);
     if (!isMine && !story.viewedByMe) markStoryViewed(currentUser.id, story.id);
+    if (story.sticker) {
+      if (isMine) fetchRespostasStory(story.id).then(setRespostas);
+      if (story.sticker.tipo === 'enquete' && (isMine || story.myAnswer?.opcao !== undefined)) placarEnquete(story.id).then(setPlacar);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [story?.id]);
 
@@ -165,6 +179,20 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
   };
 
   const shared = story.sharedPost;
+  const resposta = minhaResposta[story.id] ?? story.myAnswer;
+
+  const responder = async (r: { opcao: number } | { texto: string }) => {
+    const id = story.id;
+    setMinhaResposta(m => ({ ...m, [id]: 'opcao' in r ? { opcao: r.opcao } : { texto: r.texto.trim() } }));
+    const error = await responderStory(currentUser.id, id, r);
+    if (error) {
+      setMinhaResposta(m => { const { [id]: _, ...resto } = m; return resto; });
+      notify(error);
+      return;
+    }
+    if ('opcao' in r) setPlacar(await placarEnquete(id));
+    else notify('Resposta enviada.');
+  };
 
   return (
     <div className="fixed inset-0 z-[70] bg-black flex items-center justify-center select-none">
@@ -258,6 +286,23 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
             />
           ))}
         </div>
+
+        {/* Enquete ou pergunta (acima das zonas de toque) */}
+        {story.sticker && (
+          <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 z-20 flex justify-center pointer-events-none [&>*]:pointer-events-auto">
+            <AdesivoStory
+              sticker={story.sticker}
+              dono={isMine}
+              placar={placar}
+              minhaResposta={resposta}
+              totalRespostas={respostas?.length ?? 0}
+              onVotar={opcao => responder({ opcao })}
+              onResponder={texto => responder({ texto })}
+              onVerRespostas={() => setPainelRespostas(true)}
+              onDigitando={setDigitando}
+            />
+          </div>
+        )}
 
         {/* Legenda, marcações e ações */}
         <div className="absolute bottom-0 inset-x-0 z-20 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/85 to-transparent space-y-3">
@@ -373,6 +418,41 @@ export const StoryViewer: React.FC<StoryViewerProps> = ({ groups, startGroupInde
                     <p className="text-[10px] text-zinc-400">@{v.username} • {v.viewedAt}</p>
                   </div>
                   {reacoesDosViewers.get(v.id) && <span className="text-xl" aria-label={`Reagiu com ${reacoesDosViewers.get(v.id)}`}>{reacoesDosViewers.get(v.id)}</span>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Respostas da enquete/pergunta (só o dono) */}
+        {painelRespostas && story.sticker && (
+          <div className="absolute inset-x-0 bottom-0 z-30 max-h-[60%] bg-painel rounded-t-3xl p-4 overflow-y-auto">
+            <div className="flex items-center justify-between mb-3">
+              <h4 className="text-sm font-bold text-white">
+                {story.sticker.tipo === 'enquete' ? 'Votos' : 'Respostas'} · {respostas?.length ?? 0}
+              </h4>
+              <button type="button" onClick={() => setPainelRespostas(false)} className="p-1 text-zinc-400 cursor-pointer" aria-label="Fechar respostas">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {!respostas?.length && <p className="text-xs text-zinc-400">Ninguém respondeu ainda.</p>}
+            <div className="space-y-3">
+              {respostas?.map(r => (
+                <div key={r.userId} className="flex items-start gap-2.5">
+                  <img src={r.avatarUrl} alt="" className="w-8 h-8 rounded-full object-cover" />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-semibold text-white truncate">@{r.username}</p>
+                    <p className="text-[13px] text-zinc-200 break-words">
+                      {story.sticker!.tipo === 'enquete' && r.opcao !== undefined ? `Votou em “${story.sticker!.opcoes[r.opcao]}”` : r.texto}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => { onClose(); startOrOpenConversation(r.userId); }}
+                    className="h-8 px-3 shrink-0 rounded-full border border-white/20 text-[11px] font-semibold text-white/90 cursor-pointer"
+                  >
+                    Mensagem
+                  </button>
                 </div>
               ))}
             </div>

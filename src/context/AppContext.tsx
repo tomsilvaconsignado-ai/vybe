@@ -44,6 +44,7 @@ import {
   definirRepostDaPublicacao,
   setLike,
   setSave,
+  fixarComentario,
   insertComment,
   insertPollVote,
   setFollow,
@@ -181,6 +182,8 @@ interface AppContextType {
   // Post Actions
   toggleLikePost: (postId: string) => void;
   toggleSavePost: (postId: string) => void;
+  /** autor fixa (ou solta, com null) um comentário da própria publicação */
+  pinComment: (postId: string, commentId: string | null) => void;
   addComment: (postId: string, text: string, parentId?: string) => void;
   votePoll: (postId: string, optionId: string) => void;
   createPost: (content: string, mediaUrls: string[], tags: string[], pollData?: { question: string; options: string[] }, mediaType?: 'image' | 'video') => Promise<void>;
@@ -1010,6 +1013,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const pinComment = async (postId: string, commentId: string | null) => {
+    const antes = findPost(postId)?.pinnedCommentId;
+    updatePost(postId, p => ({ ...p, pinnedCommentId: commentId ?? undefined }));
+    const error = await fixarComentario(postId, commentId);
+    if (error) {
+      updatePost(postId, p => ({ ...p, pinnedCommentId: antes }));
+      reportFailure('fixar o comentário', error);
+    }
+  };
+
   const addComment = async (postId: string, text: string, parentId?: string) => {
     if (!text.trim()) return;
     const error = await insertComment(currentUser.id, postId, text.trim(), parentId);
@@ -1510,6 +1523,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         adminMediaList,
         toggleLikePost,
         toggleSavePost,
+        pinComment,
         addComment,
         votePoll,
         createPost,

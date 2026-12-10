@@ -160,6 +160,8 @@ export interface Post {
   communityId?: string;
   /** o autor deixa repostar/levar ao story (padrão: sim) */
   allowReposts?: boolean;
+  /** comentário fixado pelo autor (aparece primeiro) */
+  pinnedCommentId?: string;
   /** quando esta entrada do feed é um repost: quem repostou e o comentário dele */
   repost?: { id: string; comment: string; createdAt: string; by: Post['user'] };
 }
@@ -385,7 +387,15 @@ export interface Story {
   tags: { userId: string; username: string }[];
   /** minha reação (emoji) a este story */
   myReaction?: string;
+  /** enquete (2 opções) ou caixa de pergunta */
+  sticker?: StorySticker;
+  /** minha resposta: voto (0/1) na enquete ou texto na pergunta */
+  myAnswer?: { opcao?: number; texto?: string };
 }
+
+export type StorySticker =
+  | { tipo: 'enquete'; pergunta: string; opcoes: [string, string] }
+  | { tipo: 'pergunta'; pergunta: string };
 
 // Stories agrupados por pessoa, como na barra do Instagram
 export interface StoryGroup {

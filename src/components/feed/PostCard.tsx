@@ -21,7 +21,8 @@ import {
   CheckCircle2,
   Trash2,
   Link2,
-  Repeat2
+  Repeat2,
+  Pin
 } from 'lucide-react';
 import { RepostSheet } from './RepostSheet';
 import { Post } from '../../types';
@@ -51,6 +52,7 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
     currentUser,
     toggleLikePost,
     toggleSavePost,
+    pinComment,
     addComment,
     votePoll,
     setSelectedProfileId,
@@ -89,7 +91,10 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
   // Comentários em um nível de respostas (como no Instagram): principais e, embaixo, as respostas
   const principais = post.comments.filter(c => !c.parentId || !post.comments.some(p => p.id === c.parentId));
   const respostasDe = (id: string) => post.comments.filter(c => c.parentId === id);
-  const visibleComments = showAllComments ? principais : principais.slice(-2);
+  // o comentário fixado pelo autor vem sempre primeiro (e conta como um dos dois visíveis)
+  const fixado = principais.find(c => c.id === post.pinnedCommentId);
+  const demais = principais.filter(c => c !== fixado);
+  const visibleComments = [...(fixado ? [fixado] : []), ...(showAllComments ? demais : demais.slice(fixado ? -1 : -2))];
   // publicações antigas podem ter vídeo gravado como 'image': a extensão do arquivo confirma
   const [fotoFalhou, setFotoFalhou] = useState(false); // 'foto' que não abre: tenta como vídeo
   const isVideo = post.mediaType === 'video' || isVideoUrl(post.mediaUrls[0]) || (fotoFalhou && post.mediaUrls.length === 1);
@@ -507,6 +512,9 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
                 {[c, ...respostasDe(c.id)].map(item => (
                   <div key={item.id} id={`comentario-${item.id}`}
                     className={`${item.id !== c.id ? 'ml-6 mt-1 pl-3 border-l border-purple-900/40' : ''} ${highlightCommentId === item.id ? 'rounded-lg bg-fuchsia-500/10 ring-1 ring-fuchsia-500/40 px-2 py-1' : ''}`}>
+                    {item.id === fixado?.id && (
+                      <p className="flex items-center gap-1 text-[11px] font-semibold text-zinc-500"><Pin className="w-3 h-3" aria-hidden /> Fixado por {post.user.username}</p>
+                    )}
                     <p className="text-sm text-zinc-300 leading-snug">
                       <button type="button" onClick={() => setSelectedProfileId(item.userId)} className="font-bold text-zinc-100 mr-1.5 cursor-pointer">
                         {item.username || item.userDisplayName}
@@ -518,6 +526,12 @@ export const PostCard: React.FC<PostCardProps> = ({ post, priority = false, posi
                       setCommentInput(item.userId !== currentUser.id && item.username ? `@${item.username} ` : '');
                       commentInputRef.current?.focus();
                     }} className="text-[12px] font-semibold text-zinc-500 hover:text-zinc-300 cursor-pointer">Responder</button>
+                    {isOwner && item.id === c.id && (
+                      <button type="button" onClick={() => pinComment(post.id, item.id === fixado?.id ? null : item.id)}
+                        className="ml-3 text-[12px] font-semibold text-zinc-500 hover:text-zinc-300 cursor-pointer">
+                        {item.id === fixado?.id ? 'Desafixar' : 'Fixar'}
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>

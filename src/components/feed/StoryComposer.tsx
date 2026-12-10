@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { X, Image, Users, Globe } from 'lucide-react';
+import { X, Image, Users, Globe, BarChart3, MessageCircleQuestion } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { publishStory } from '../../lib/stories';
 import { notify } from '../common/Feedback';
 import { fitToFrame, FrameMode, MediaProcessingError } from '../../lib/media';
 import { FrameModeToggle } from './FrameModeToggle';
+import { AdesivoStory } from './AdesivoStory';
+import { StorySticker } from '../../types';
 
 import { erroDeTamanho } from '../../lib/limites';
 
@@ -20,6 +22,16 @@ export const StoryComposer: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const [caption, setCaption] = useState('');
   const [audience, setAudience] = useState<'all' | 'connections'>('all');
   const [publishing, setPublishing] = useState(false);
+  const [adesivo, setAdesivo] = useState<'nenhum' | 'enquete' | 'pergunta'>('nenhum');
+  const [pergunta, setPergunta] = useState('');
+  const [opcoes, setOpcoes] = useState<[string, string]>(['Sim', 'Não']);
+
+  // adesivo pronto para publicar (sem texto não vale)
+  const sticker: StorySticker | undefined =
+    adesivo === 'enquete' && pergunta.trim() && opcoes[0].trim() && opcoes[1].trim()
+      ? { tipo: 'enquete', pergunta: pergunta.trim(), opcoes: [opcoes[0].trim(), opcoes[1].trim()] }
+      : adesivo === 'pergunta' && pergunta.trim() ? { tipo: 'pergunta', pergunta: pergunta.trim() } : undefined;
+  const adesivoIncompleto = adesivo !== 'nenhum' && !sticker;
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
@@ -62,7 +74,7 @@ export const StoryComposer: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   const handlePublish = async () => {
     if (!file) return;
     setPublishing(true);
-    const error = await publishStory(currentUser.id, file, caption, audience);
+    const error = await publishStory(currentUser.id, file, caption, audience, sticker);
     setPublishing(false);
     if (error) {
       notify(`Não foi possível publicar: ${error}`);
@@ -73,8 +85,8 @@ export const StoryComposer: React.FC<{ onClose: () => void }> = ({ onClose }) =>
   };
 
   return (
-    <div className="modal-overlay fixed inset-0 z-[70] bg-black/90 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="w-full max-w-sm bg-painel border border-purple-800/40 rounded-3xl p-5 space-y-4 relative">
+    <div className="modal-overlay fixed inset-0 z-[70] bg-black/90 backdrop-blur-md flex items-start justify-center p-4 overflow-y-auto">
+      <div className="w-full max-w-sm my-auto bg-painel border border-purple-800/40 rounded-3xl p-5 space-y-4 relative">
         <button type="button" onClick={onClose} className="absolute top-4 right-4 text-zinc-400 hover:text-white cursor-pointer" aria-label="Fechar">
           <X className="w-5 h-5" />
         </button>
@@ -89,6 +101,13 @@ export const StoryComposer: React.FC<{ onClose: () => void }> = ({ onClose }) =>
               <video src={preview} className="w-full h-full object-contain" autoPlay muted loop playsInline />
             ) : (
               <img src={preview} alt="Prévia" className={`w-full h-full object-cover ${framing ? 'opacity-50' : ''}`} />
+            )}
+            {adesivo !== 'nenhum' && (
+              <div className="absolute inset-x-0 top-[48%] flex justify-center pointer-events-none scale-[0.8]">
+                <AdesivoStory previa sticker={sticker ?? (adesivo === 'enquete'
+                  ? { tipo: 'enquete', pergunta: pergunta || 'Sua pergunta', opcoes: [opcoes[0] || 'Opção 1', opcoes[1] || 'Opção 2'] }
+                  : { tipo: 'pergunta', pergunta: pergunta || 'Me faça uma pergunta' })} />
+              </div>
             )}
             <label className="absolute bottom-2 right-2 px-3 py-1.5 rounded-full bg-black/70 text-xs text-white cursor-pointer">
               Trocar
@@ -117,6 +136,56 @@ export const StoryComposer: React.FC<{ onClose: () => void }> = ({ onClose }) =>
           className="w-full px-3.5 py-2.5 bg-zinc-900/80 border border-purple-900/30 rounded-xl text-sm text-zinc-100 focus:outline-none focus:border-purple-500"
         />
 
+        <div className="space-y-2">
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Adesivo">
+            {([
+              { id: 'nenhum', label: 'Sem adesivo', icon: null },
+              { id: 'enquete', label: 'Enquete', icon: BarChart3 },
+              { id: 'pergunta', label: 'Pergunta', icon: MessageCircleQuestion }
+            ] as const).map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setAdesivo(opt.id)}
+                aria-pressed={adesivo === opt.id}
+                className={`min-h-[40px] rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                  adesivo === opt.id ? 'bg-purple-950 border-purple-500 text-white' : 'bg-zinc-900/40 border-zinc-800 text-zinc-400'
+                }`}
+              >
+                {opt.icon && <opt.icon className="w-3.5 h-3.5" />}
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          {adesivo !== 'nenhum' && (
+            <input
+              type="text"
+              maxLength={80}
+              value={pergunta}
+              onChange={e => setPergunta(e.target.value)}
+              placeholder={adesivo === 'enquete' ? 'Pergunta da enquete' : 'Ex.: Me pergunte qualquer coisa'}
+              aria-label={adesivo === 'enquete' ? 'Pergunta da enquete' : 'Texto da caixa de pergunta'}
+              className="w-full px-3.5 py-2.5 bg-zinc-900/80 border border-purple-900/30 rounded-xl text-sm text-zinc-100 focus:outline-none focus:border-purple-500"
+            />
+          )}
+          {adesivo === 'enquete' && (
+            <div className="grid grid-cols-2 gap-2">
+              {[0, 1].map(i => (
+                <input
+                  key={i}
+                  type="text"
+                  maxLength={30}
+                  value={opcoes[i]}
+                  onChange={e => setOpcoes(o => (i === 0 ? [e.target.value, o[1]] : [o[0], e.target.value]))}
+                  placeholder={`Opção ${i + 1}`}
+                  aria-label={`Opção ${i + 1}`}
+                  className="w-full px-3.5 py-2.5 bg-zinc-900/80 border border-purple-900/30 rounded-xl text-sm text-zinc-100 focus:outline-none focus:border-purple-500"
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
         <div className="grid grid-cols-2 gap-2">
           {([
             { id: 'all', label: 'Todos os membros', icon: Globe },
@@ -139,7 +208,7 @@ export const StoryComposer: React.FC<{ onClose: () => void }> = ({ onClose }) =>
         <button
           type="button"
           onClick={handlePublish}
-          disabled={!file || framing || publishing}
+          disabled={!file || framing || publishing || adesivoIncompleto}
           className="w-full py-3 rounded-xl font-bold text-sm text-white bg-gradient-to-r from-fuchsia-600 via-pink-600 to-orange-600 disabled:opacity-50 cursor-pointer"
         >
           {publishing ? 'Publicando...' : 'Publicar story'}

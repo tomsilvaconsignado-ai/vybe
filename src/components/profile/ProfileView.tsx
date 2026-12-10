@@ -24,6 +24,7 @@ import {
   Sliders,
   ChevronLeft,
   Grid3x3,
+  Bookmark,
   Copy,
   MessageCircle,
   Ban,
@@ -37,7 +38,7 @@ import { AlbumPermissionsModal } from './AlbumPermissionsModal';
 import { AlbumViewerModal } from './AlbumViewerModal';
 import { CreateAlbumModal } from './CreateAlbumModal';
 import { fetchAlbums } from '../../lib/albums';
-import { fetchUserPosts, fetchProfileById, FollowListKind } from '../../lib/social';
+import { fetchUserPosts, fetchProfileById, fetchSavedPosts, FollowListKind } from '../../lib/social';
 import { FollowListModal } from './FollowListModal';
 import { OnlineDot, activityLabel } from '../common/OnlineDot';
 import { IdentityBadges, identityEntries } from '../common/IdentityBadges';
@@ -112,7 +113,7 @@ export const ProfileView: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedProfileId]);
 
-  const [activeTab, setActiveTab] = useState<'vault' | 'public' | 'posts'>('posts');
+  const [activeTab, setActiveTab] = useState<'vault' | 'public' | 'posts' | 'saved'>('posts');
   const [editTab, setEditTab] = useState<EditProfileTab | null>(null);
   // "Colocar foto agora" (aviso dos selos) abre a edição do perfil
   useEffect(() => {
@@ -162,13 +163,57 @@ export const ProfileView: React.FC = () => {
     ...newInFeed,
     ...profilePostIds.map(id => posts.find(p => p.id === id) ?? postCache[id]).filter((p): p is Post => Boolean(p))
   ];
-  const openPost = profilePosts.find(p => p.id === openPostId) ?? null;
+  const [savedIds, setSavedIds] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (activeTab !== 'saved' || !isSelf) return;
+    fetchSavedPosts(currentUser.id).then(list => {
+      cachePosts(list);
+      setSavedIds(list.map(p => p.id));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, isSelf]);
+  // tirar dos salvos some da aba na hora
+  const savedPosts = (savedIds ?? [])
+    .map(id => posts.find(p => p.id === id) ?? postCache[id])
+    .filter((p): p is Post => Boolean(p?.savedByCurrentUser));
+  const openPost = [...profilePosts, ...savedPosts].find(p => p.id === openPostId) ?? null;
 
   const isFollowing = following.includes(profile.id);
   const isConnected = connections.includes(profile.id);
   const { ligar } = useChamada();
   const compat = !isSelf ? getCompatibility(profile) : null;
   const userPosts = posts.filter(p => p.userId === profile.id);
+
+  const grade = (lista: Post[]) => (
+    <div className="grid grid-cols-3 gap-[3px] sm:gap-1">
+      {lista.map(p => (
+        <button
+          key={p.repost ? `r:${p.repost.id}` : p.id}
+          type="button"
+          onClick={() => setOpenPostId(p.id)}
+          className="relative aspect-[3/4] bg-zinc-950 overflow-hidden group cursor-pointer sm:rounded-md"
+          aria-label={p.repost ? `Abrir repost de @${p.user.username}` : 'Abrir publicação'}
+        >
+          {p.repost && <Repeat2 className="absolute top-2 left-2 z-10 w-4 h-4 text-white drop-shadow" aria-hidden />}
+          {p.mediaUrls.length > 0 ? (
+            <>
+              <MediaThumb url={p.mediaUrls[0]} isVideo={p.mediaType === 'video'} className="w-full h-full object-cover" />
+              {(p.mediaType === 'video' || isVideoUrl(p.mediaUrls[0])) && <Play className="absolute top-2 right-2 w-4 h-4 text-white fill-white drop-shadow" aria-label="Vídeo" />}
+            </>
+          ) : (
+            <span className="absolute inset-0 p-3 flex items-center justify-center text-center text-[13px] sm:text-[15px] font-semibold leading-snug text-white bg-[radial-gradient(120%_90%_at_20%_0%,#86198f,#1a1229_70%)] line-clamp-6">
+              {p.content}
+            </span>
+          )}
+          {p.mediaUrls.length > 1 && <Copy className="absolute top-2 right-2 w-4 h-4 text-white drop-shadow" />}
+          <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-4 text-white text-sm font-bold">
+            <span className="flex items-center gap-1"><Heart className="w-4 h-4 fill-white" /> {p.likesCount}</span>
+            <span className="flex items-center gap-1"><MessageCircle className="w-4 h-4 fill-white" /> {p.commentsCount}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
 
   if (!loadedProfile) {
     return (
@@ -421,7 +466,8 @@ export const ProfileView: React.FC = () => {
         {([
           { id: 'posts', label: 'Publicações', icon: Grid3x3, count: profilePosts.length },
           { id: 'vault', label: 'Cofres e álbuns', icon: Lock, count: albums.length },
-          { id: 'public', label: 'Fotos', icon: Image, count: undefined }
+          { id: 'public', label: 'Fotos', icon: Image, count: undefined },
+          ...(isSelf ? [{ id: 'saved', label: 'Salvos', icon: Bookmark, count: undefined }] as const : [])
         ] as const).map(tab => (
           <button
             key={tab.id}
@@ -606,53 +652,36 @@ export const ProfileView: React.FC = () => {
 
       {/* Tab 3: User Posts */}
       {activeTab === 'posts' && (
-        <>
-          {profilePosts.length > 0 ? (
-            <div className="grid grid-cols-3 gap-[3px] sm:gap-1">
-              {profilePosts.map(p => (
-                <button
-                  key={p.repost ? `r:${p.repost.id}` : p.id}
-                  type="button"
-                  onClick={() => setOpenPostId(p.id)}
-                  className="relative aspect-[3/4] bg-zinc-950 overflow-hidden group cursor-pointer sm:rounded-md"
-                  aria-label={p.repost ? `Abrir repost de @${p.user.username}` : 'Abrir publicação'}
-                >
-                  {p.repost && <Repeat2 className="absolute top-2 left-2 z-10 w-4 h-4 text-white drop-shadow" aria-hidden />}
-                  {p.mediaUrls.length > 0 ? (
-                    <>
-                      <MediaThumb url={p.mediaUrls[0]} isVideo={p.mediaType === 'video'} className="w-full h-full object-cover" />
-                      {(p.mediaType === 'video' || isVideoUrl(p.mediaUrls[0])) && <Play className="absolute top-2 right-2 w-4 h-4 text-white fill-white drop-shadow" aria-label="Vídeo" />}
-                    </>
-                  ) : (
-                    <span className="absolute inset-0 p-3 flex items-center justify-center text-center text-[13px] sm:text-[15px] font-semibold leading-snug text-white bg-[radial-gradient(120%_90%_at_20%_0%,#86198f,#1a1229_70%)] line-clamp-6">
-                      {p.content}
-                    </span>
-                  )}
-                  {p.mediaUrls.length > 1 && <Copy className="absolute top-2 right-2 w-4 h-4 text-white drop-shadow" />}
-                  <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-4 text-white text-sm font-bold">
-                    <span className="flex items-center gap-1"><Heart className="w-4 h-4 fill-white" /> {p.likesCount}</span>
-                    <span className="flex items-center gap-1"><MessageCircle className="w-4 h-4 fill-white" /> {p.commentsCount}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-zinc-400 text-center py-14 px-6">
-              {isSelf ? 'Você ainda não publicou nada. Sua primeira publicação aparece aqui.' : 'Este perfil ainda não publicou nada.'}
-            </p>
-          )}
+        profilePosts.length > 0 ? grade(profilePosts) : (
+          <p className="text-sm text-zinc-400 text-center py-14 px-6">
+            {isSelf ? 'Você ainda não publicou nada. Sua primeira publicação aparece aqui.' : 'Este perfil ainda não publicou nada.'}
+          </p>
+        )
+      )}
 
-          {openPost && (
-            <div className="modal-overlay fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-start sm:items-center justify-center p-2 sm:p-4 overflow-y-auto" onClick={() => setOpenPostId(null)}>
-              <div className="w-full max-w-xl my-auto bg-fundo rounded-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
-                <button type="button" onClick={() => setOpenPostId(null)} className="m-2 ml-auto flex items-center gap-1 text-[13px] text-zinc-300 hover:text-white cursor-pointer">
-                  Fechar ✕
-                </button>
-                <PostCard post={openPost} />
-              </div>
-            </div>
-          )}
-        </>
+      {/* Salvos (só no próprio perfil; ninguém mais vê) */}
+      {activeTab === 'saved' && isSelf && (
+        savedIds === null ? (
+          <div className="py-14 flex justify-center" role="status" aria-label="Carregando salvos">
+            <div className="w-7 h-7 rounded-full border-2 border-purple-500 border-t-transparent animate-spin" />
+          </div>
+        ) : savedPosts.length > 0 ? grade(savedPosts) : (
+          <div className="text-center py-14 px-6">
+            <Bookmark className="w-9 h-9 text-zinc-500 mx-auto mb-2" strokeWidth={1.6} />
+            <p className="text-sm text-zinc-400">Toque no marcador de uma publicação para guardá-la aqui. Só você vê seus salvos.</p>
+          </div>
+        )
+      )}
+
+      {openPost && (
+        <div className="modal-overlay fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-start sm:items-center justify-center p-2 sm:p-4 overflow-y-auto" onClick={() => setOpenPostId(null)}>
+          <div className="w-full max-w-xl my-auto bg-fundo rounded-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            <button type="button" onClick={() => setOpenPostId(null)} className="m-2 ml-auto flex items-center gap-1 text-[13px] text-zinc-300 hover:text-white cursor-pointer">
+              Fechar ✕
+            </button>
+            <PostCard post={openPost} />
+          </div>
+        </div>
       )}
 
       {/* Edit Profile Modal */}

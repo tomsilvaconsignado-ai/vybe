@@ -1694,5 +1694,53 @@ console.log('\nMídia apagada sai do ar');
   r.rows[0].n === 0 ? ok('fila esvazia depois da limpeza') : bad('sobrou: ' + r.rows[0].n);
 }
 
+console.log('\nEnquete e pergunta no story, comentário fixado');
+{
+  const d = '00000000-0000-0000-0000-00000000c0c1', e = '00000000-0000-0000-0000-00000000c0c2', f = '00000000-0000-0000-0000-00000000c0c3';
+  await db.query(`INSERT INTO auth.users VALUES ($1,'dono@x.com',$2,now()), ($3,'eva@x.com',$4,now()), ($5,'fred@x.com',$6,now())`,
+    [d, meta('donostory'), e, meta('evastory'), f, meta('fredstory')]);
+  const img = `public.app_media_prefix() || $1::text || '/stories/s.jpg'`;
+  await expectFail('enquete com 3 opções', d, `INSERT INTO stories (user_id, media_url, sticker) VALUES ($1::uuid, ${img}, '{"tipo":"enquete","pergunta":"?","opcoes":["a","b","c"]}')`, [d]);
+  await expectFail('adesivo de tipo desconhecido', d, `INSERT INTO stories (user_id, media_url, sticker) VALUES ($1::uuid, ${img}, '{"tipo":"link","pergunta":"?"}')`, [d]);
+  r = await expectOk('dono publica story com enquete', d, `INSERT INTO stories (user_id, media_url, sticker) VALUES ($1::uuid, ${img}, '{"tipo":"enquete","pergunta":"Praia ou serra?","opcoes":["Praia","Serra"]}') RETURNING id`, [d]);
+  const enq = r?.rows[0].id;
+  r = await expectOk('dono publica story com pergunta', d, `INSERT INTO stories (user_id, media_url, sticker) VALUES ($1::uuid, ${img}, '{"tipo":"pergunta","pergunta":"Qual seu drink?"}') RETURNING id`, [d]);
+  const perg = r?.rows[0].id;
+  r = await expectOk('story só de conexões com enquete', d, `INSERT INTO stories (user_id, media_url, audience, sticker) VALUES ($1::uuid, ${img}, 'connections', '{"tipo":"enquete","pergunta":"?","opcoes":["a","b"]}') RETURNING id`, [d]);
+  const fechado = r?.rows[0].id;
+
+  r = await as(e, `SELECT * FROM story_enquete_placar($1)`, [enq]);
+  r.rows.length === 0 ? ok('placar vazio para quem não votou') : bad('placar exposto antes do voto');
+  await expectOk('Eva vota', e, `INSERT INTO story_respostas (story_id, user_id, opcao) VALUES ($1, $2, 1)`, [enq, e]);
+  await expectOk('Eva troca o voto', e, `UPDATE story_respostas SET opcao = 0 WHERE story_id = $1 AND user_id = $2`, [enq, e]);
+  await expectFail('voto duplicado', e, `INSERT INTO story_respostas (story_id, user_id, opcao) VALUES ($1, $2, 1)`, [enq, e]);
+  await expectFail('votar em nome de outro', e, `INSERT INTO story_respostas (story_id, user_id, opcao) VALUES ($1, $2, 1)`, [enq, f]);
+  await expectFail('dono vota no próprio story', d, `INSERT INTO story_respostas (story_id, user_id, opcao) VALUES ($1, $2, 1)`, [enq, d]);
+  await expectFail('opção inexistente', f, `INSERT INTO story_respostas (story_id, user_id, opcao) VALUES ($1, $2, 2)`, [enq, f]);
+  await expectFail('texto numa enquete', f, `INSERT INTO story_respostas (story_id, user_id, texto) VALUES ($1, $2, 'oi')`, [enq, f]);
+  await expectFail('voto numa pergunta', f, `INSERT INTO story_respostas (story_id, user_id, opcao) VALUES ($1, $2, 0)`, [perg, f]);
+  await expectFail('votar em story que não vê', f, `INSERT INTO story_respostas (story_id, user_id, opcao) VALUES ($1, $2, 0)`, [fechado, f]);
+  r = await as(e, `SELECT * FROM story_enquete_placar($1) ORDER BY opcao`, [enq]);
+  r.rows.length === 2 && r.rows[0].total === 1 && r.rows[1].total === 0 ? ok('quem votou vê o placar') : bad('placar: ' + JSON.stringify(r.rows));
+  await expectOk('Fred responde a pergunta', f, `INSERT INTO story_respostas (story_id, user_id, texto) VALUES ($1, $2, 'gin')`, [perg, f]);
+  r = await as(e, `SELECT * FROM story_respostas WHERE story_id = $1`, [perg]);
+  r.rows.length === 0 ? ok('respostas alheias ficam escondidas') : bad('respostas expostas');
+  r = await as(d, `SELECT user_id, texto FROM story_respostas WHERE story_id = $1`, [perg]);
+  r.rows.length === 1 && r.rows[0].texto === 'gin' ? ok('dono lê as respostas') : bad('dono não lê respostas');
+  r = await db.query(`SELECT count(*) FILTER (WHERE type = 'story_resposta')::int n, max(link) link FROM notifications WHERE user_id = $1`, [d]);
+  r.rows[0].n === 1 && r.rows[0].link === '/?story=' + perg ? ok('só a resposta à pergunta avisa o dono, com link do story') : bad('avisos: ' + JSON.stringify(r.rows[0]));
+
+  // comentário fixado
+  r = await expectOk('dono publica', d, `INSERT INTO posts (user_id, content) VALUES ($1, 'oi') RETURNING id`, [d]);
+  const post = r?.rows[0].id;
+  r = await expectOk('Eva comenta', e, `INSERT INTO post_comments (post_id, user_id, content) VALUES ($1, $2, 'top') RETURNING id`, [post, e]);
+  const com = r?.rows[0].id;
+  await expectOk('dono fixa o comentário', d, `UPDATE posts SET pinned_comment_id = $2 WHERE id = $1`, [post, com]);
+  await expectFail('outro não fixa comentário na publicação alheia', e, `UPDATE posts SET pinned_comment_id = NULL WHERE id = $1`, [post]);
+  r = await db.query(`SELECT pinned_comment_id FROM posts WHERE id = $1`, [post]);
+  r.rows[0].pinned_comment_id === com ? ok('comentário continua fixado') : bad('fixado mudou');
+  await expectOk('apagar a publicação com comentário fixado', d, `DELETE FROM posts WHERE id = $1`, [post]);
+}
+
 console.log(failures ? `\n${failures} FALHA(S)` : '\nTodos os testes passaram');
 process.exit(failures ? 1 : 0);

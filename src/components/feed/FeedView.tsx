@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { StoriesBar } from './StoriesBar';
 import { PostCard } from './PostCard';
 import { chaveDoPost } from '../../lib/repost';
+import { espalharAutores } from '../../lib/variedade';
 import { ConviteCard } from '../growth/ConviteCard';
 import { CreatePostModal } from './CreatePostModal';
 import { AdSlot } from '../ads/AdSlot';
@@ -60,10 +61,12 @@ export const FeedView: React.FC = () => {
     const k = faixaAoVivoEm(i, 6, 10);
     return k < 0 ? null : <FaixaAoVivo salas={trechoCircular(salasAoVivo, k * 8, 8)} className="mx-3 sm:mx-0 my-3 sm:my-0" />;
   };
-  const filteredPosts = posts.filter(post =>
+  const filtradas = posts.filter(post =>
     filterType === 'following' ? following.includes(post.userId) || post.userId === currentUser.id
       : filterType === 'verified' ? post.user.isVerified
         : true);
+  // "Para você": no máximo 2 publicações seguidas da mesma pessoa (as outras abas seguem a ordem de chegada)
+  const filteredPosts = filterType === 'foryou' ? espalharAutores(filtradas, p => p.userId) : filtradas;
 
   const filtros = [
     { id: 'foryou', label: 'Para você' },

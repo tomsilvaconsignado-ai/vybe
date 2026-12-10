@@ -1,7 +1,7 @@
 import { supabase, uploadPublicMedia } from './supabase';
 import { avatarOrDefault } from './profiles';
 import { formatRelativeTime } from './social';
-import { Story, StoryGroup } from '../types';
+import { Story, StoryGroup, StorySticker } from '../types';
 import { avisarAcaoMissao } from './missoes';
 import { uploadPosterFor } from './videoPoster';
 
@@ -10,7 +10,7 @@ export async function fetchStoryGroups(me: string): Promise<StoryGroup[]> {
     .from('stories')
     .select('id, user_id, media_url, media_type, caption, audience, created_at, expires_at, post_id, author:profiles!stories_user_id_fkey(username, display_name, avatar_url), story_views(viewer_id), '
       + 'post:posts!stories_post_id_fkey(id, content, media_urls, media_type, author:profiles!posts_user_id_fkey(username, avatar_url, display_name)), '
-      + 'story_tags(user_id, profile:profiles!story_tags_user_id_fkey(username)), story_reactions(user_id, emoji)')
+      + 'story_tags(user_id, profile:profiles!story_tags_user_id_fkey(username)), story_reactions(user_id, emoji), sticker, story_respostas(user_id, opcao, texto)')
     .gt('expires_at', new Date().toISOString())
     .order('created_at', { ascending: true });
 
@@ -42,7 +42,12 @@ export async function fetchStoryGroups(me: string): Promise<StoryGroup[]> {
         mediaType: row.post.media_type === 'video' ? 'video' : 'image'
       } : null) : undefined,
       tags: (row.story_tags ?? []).map((t: any) => ({ userId: t.user_id, username: t.profile?.username ?? '' })).filter((t: any) => t.username),
-      myReaction: (row.story_reactions ?? []).find((r: any) => r.user_id === me)?.emoji
+      myReaction: (row.story_reactions ?? []).find((r: any) => r.user_id === me)?.emoji,
+      sticker: row.sticker ?? undefined,
+      myAnswer: (() => {
+        const r = (row.story_respostas ?? []).find((x: any) => x.user_id === me);
+        return r ? { opcao: r.opcao ?? undefined, texto: r.texto ?? undefined } : undefined;
+      })()
     };
     const group: StoryGroup = groups.get(row.user_id) ?? {
       userId: row.user_id,
@@ -63,7 +68,7 @@ export async function fetchStoryGroups(me: string): Promise<StoryGroup[]> {
   );
 }
 
-export async function publishStory(me: string, file: File, caption: string, audience: 'all' | 'connections') {
+export async function publishStory(me: string, file: File, caption: string, audience: 'all' | 'connections', sticker?: StorySticker) {
   const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg';
   const path = `${me}/stories/${crypto.randomUUID()}.${extension}`;
   const { publicUrl, error: uploadError } = await uploadPublicMedia(file, path);
@@ -74,7 +79,8 @@ export async function publishStory(me: string, file: File, caption: string, audi
     media_url: publicUrl,
     media_type: file.type.startsWith('video/') ? 'video' : 'image',
     caption: caption.trim() || null,
-    audience
+    audience,
+    sticker: sticker ?? null
   });
   if (error?.message.includes('row-level security')) return 'Sua conta está com publicações restritas.';
   if (!error) avisarAcaoMissao();
@@ -161,4 +167,40 @@ export async function fetchStoryReactions(storyId: string) {
 export async function removerMarcacao(me: string, storyId: string) {
   const { error } = await supabase.from('story_tags').delete().eq('story_id', storyId).eq('user_id', me);
   return error?.message ?? null;
+}
+
+// ----------------- ENQUETE E PERGUNTA ----------------- //
+
+/** Vota na enquete (opcao 0/1) ou responde a pergunta (texto); responder de novo troca a resposta */
+export async function responderStory(me: string, storyId: string, resposta: { opcao: number } | { texto: string }) {
+  const linha = 'opcao' in resposta ? { opcao: resposta.opcao, texto: null } : { opcao: null, texto: resposta.texto.trim() };
+  const { error } = await supabase.from('story_respostas').upsert({ story_id: storyId, user_id: me, ...linha }, { onConflict: 'story_id,user_id' });
+  if (!error) avisarAcaoMissao();
+  return error ? (error.message.includes('row-level security') ? 'Não é possível responder a este story.' : error.message) : null;
+}
+
+/** Votos de cada opção (só para o dono e para quem já votou) */
+export async function placarEnquete(storyId: string): Promise<[number, number] | null> {
+  const { data } = await supabase.rpc('story_enquete_placar', { p_story: storyId });
+  const linhas = (data ?? []) as { opcao: number; total: number }[];
+  if (!linhas.length) return null;
+  return [linhas.find(l => l.opcao === 0)?.total ?? 0, linhas.find(l => l.opcao === 1)?.total ?? 0];
+}
+
+export interface RespostaStory { userId: string; username: string; avatarUrl: string; opcao?: number; texto?: string }
+
+/** Quem respondeu (só o dono do story enxerga) */
+export async function fetchRespostasStory(storyId: string): Promise<RespostaStory[]> {
+  const { data } = await supabase
+    .from('story_respostas')
+    .select('user_id, opcao, texto, created_at, user:profiles!story_respostas_user_id_fkey(username, display_name, avatar_url)')
+    .eq('story_id', storyId)
+    .order('created_at', { ascending: false });
+  return ((data ?? []) as any[]).map(r => ({
+    userId: r.user_id,
+    username: r.user?.username ?? '',
+    avatarUrl: avatarOrDefault(r.user?.avatar_url, r.user?.display_name ?? 'U'),
+    opcao: r.opcao ?? undefined,
+    texto: r.texto ?? undefined
+  }));
 }
