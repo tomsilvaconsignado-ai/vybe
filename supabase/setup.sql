@@ -554,12 +554,13 @@ $$;
 
 CREATE OR REPLACE FUNCTION public.is_superadmin()
 RETURNS BOOLEAN LANGUAGE sql SECURITY DEFINER SET search_path = public STABLE AS $$
-  SELECT public.has_mfa_session() AND public.admin_role_of(auth.uid()) = 'superadmin';
+  -- coalesce: quem não é da equipe tem papel NULL, e NOT NULL deixaria passar um IF NOT is_superadmin()
+  SELECT coalesce(public.has_mfa_session() AND public.admin_role_of(auth.uid()) = 'superadmin', false);
 $$;
 
 CREATE OR REPLACE FUNCTION public.is_moderator()
 RETURNS BOOLEAN LANGUAGE sql SECURITY DEFINER SET search_path = public STABLE AS $$
-  SELECT public.has_mfa_session() AND public.admin_role_of(auth.uid()) IN ('superadmin', 'moderator');
+  SELECT coalesce(public.has_mfa_session() AND public.admin_role_of(auth.uid()) IN ('superadmin', 'moderator'), false);
 $$;
 
 -- Qualquer papel administrativo (inclui suporte e auditoria) — leitura do painel

@@ -1742,5 +1742,13 @@ console.log('\nEnquete e pergunta no story, comentário fixado');
   await expectOk('apagar a publicação com comentário fixado', d, `DELETE FROM posts WHERE id = $1`, [post]);
 }
 
+console.log('\nMembro com MFA não passa pelas checagens de admin');
+{
+  const m = ids.a;
+  await expectFail('não lista pedidos de idade', m, `SELECT * FROM admin_idade_pendentes()`, [], 'aal2');
+  await expectFail('não se dá papel de admin', m, `SELECT admin_set_role($1, 'superadmin', 'tentativa de ataque')`, [m], 'aal2');
+  await expectFail('não vê comunicados da equipe', m, `SELECT * FROM admin_broadcast_history()`, [], 'aal2');
+}
+
 console.log(failures ? `\n${failures} FALHA(S)` : '\nTodos os testes passaram');
 process.exit(failures ? 1 : 0);
