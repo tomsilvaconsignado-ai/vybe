@@ -7736,4 +7736,10 @@ BEGIN
 END;
 $$;
 
-SELECT cron.schedule('vybelog-novos-perto', '*/15 * * * *', 'SELECT public.anunciar_novos_perto()');
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') THEN
+    PERFORM cron.schedule('vybelog-novos-perto', '*/15 * * * *', 'SELECT public.anunciar_novos_perto()');
+  END IF;
+END;
+$$;

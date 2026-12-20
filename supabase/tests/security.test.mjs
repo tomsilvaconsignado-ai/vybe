@@ -82,6 +82,9 @@ console.log('2ª execução (idempotência)');
 await db.exec(setup);
 ok('executou sem erro');
 await db.query(`INSERT INTO public.admin_users VALUES ($1, 'm@x.com', 'moderator')`, [ids.mod]);
+// os perfis de teste nascem como casal, que filtra pedidos de conversa por padrão; os testes antigos
+// partem de pedidos livres (o filtro tem teste próprio em "Mensagens")
+await db.exec(`ALTER TABLE public.profiles ALTER COLUMN pedidos_filtrados SET DEFAULT false; UPDATE public.profiles SET pedidos_filtrados = false`);
 
 console.log('\nCadastro e privacidade');
 let r = await db.query(`SELECT p.username, p.city, p.state, p.avatar_url, pp.city AS raw_city FROM profiles p JOIN profile_private pp ON pp.user_id = p.id ORDER BY username`);
@@ -117,6 +120,10 @@ r = await as(ids.v, `SELECT * FROM connections`);
 r.rows.length === 0 ? ok('vítima não vê conexões alheias') : bad('lista de conexões exposta');
 
 console.log('\nMensagens (falha crítica 2 e pedido de conversa)');
+// casal filtra pedidos por padrão: B (sem selo, não seguido) é barrado até a vítima desligar a opção
+await db.query(`UPDATE public.profiles SET pedidos_filtrados = NULL WHERE id = $1`, [ids.v]);
+await expectFail('B pede conversa a um casal que filtra pedidos', ids.b, `SELECT public.start_conversation($1) AS id`, [ids.v]);
+await expectOk('vítima desliga o filtro de pedidos', ids.v, `UPDATE profiles SET pedidos_filtrados = false WHERE id = $1`, [ids.v]);
 r = await expectOk('B inicia conversa com a vítima', ids.b, `SELECT public.start_conversation($1) AS id`, [ids.v]);
 const convBV = r.rows[0].id;
 r = await expectOk('A inicia conversa com B (conectados)', ids.a, `SELECT public.start_conversation($1) AS id`, [ids.b]);
