@@ -7555,3 +7555,185 @@ CREATE TRIGGER notify_story_resposta AFTER INSERT ON public.story_respostas
 
 -- Comentário fixado pelo autor da publicação (o app só mostra se o comentário ainda existe nela)
 ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS pinned_comment_id UUID;
+
+-- =====================================================================
+-- 37. Retenção: pedidos de conversa filtrados, limite diário e aviso de perfil novo perto
+-- =====================================================================
+-- * Casais, mulheres, perfis conjuntos e poliamor recebem pedidos de conversa só de quem é
+--   verificado (selo ou idade aprovada) ou de quem eles seguem. Cada um pode mudar em Configurações
+--   (NULL = padrão pelo tipo de perfil, para valer também a quem se cadastrar depois).
+-- * Quem não é verificado abre no máximo 10 conversas novas por dia.
+-- * Perfil novo (e-mail confirmado, até 2 dias) é apresentado a até 15 pessoas ativas do mesmo estado
+--   que procuram aquele tipo de perfil ("procuro por" da compatibilidade); cada pessoa recebe no máximo um aviso desses por dia.
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS pedidos_filtrados BOOLEAN;
+
+CREATE OR REPLACE FUNCTION public.perfil_verificado(p_user UUID)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT coalesce((SELECT is_verified FROM public.profiles WHERE id = p_user), false) OR public.idade_verificada(p_user);
+$$;
+
+CREATE OR REPLACE FUNCTION public.recebe_pedido_de(p_dono UUID, p_remetente UUID)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT coalesce((
+    SELECT NOT coalesce(d.pedidos_filtrados, d.profile_type::text IN ('couple', 'single_female', 'joint_profile', 'polyamorous'))
+    FROM public.profiles d WHERE d.id = p_dono), true)
+    OR EXISTS (SELECT 1 FROM public.follows f WHERE f.follower_id = p_dono AND f.following_id = p_remetente)
+    OR public.perfil_verificado(p_remetente);
+$$;
+REVOKE EXECUTE ON FUNCTION public.perfil_verificado(UUID), public.recebe_pedido_de(UUID, UUID) FROM PUBLIC, anon, authenticated;
+
+-- O app pergunta antes de mostrar o botão de mensagem (só sobre o próprio usuário)
+CREATE OR REPLACE FUNCTION public.posso_pedir_conversa(target UUID)
+RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT auth.uid() IS NOT NULL AND (public.are_connected(auth.uid(), target) OR public.recebe_pedido_de(target, auth.uid()));
+$$;
+REVOKE EXECUTE ON FUNCTION public.posso_pedir_conversa(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.posso_pedir_conversa(UUID) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.start_conversation(target UUID)
+RETURNS UUID
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  me UUID := auth.uid();
+  conv UUID;
+BEGIN
+  IF me IS NULL THEN RAISE EXCEPTION 'Não autenticado.'; END IF;
+  IF target = me THEN RAISE EXCEPTION 'Não é possível conversar consigo mesmo.'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = target AND status NOT IN ('blocked', 'suspended'))
+     OR public.is_blocked_between(me, target) THEN
+    RAISE EXCEPTION 'Perfil indisponível.';
+  END IF;
+  IF NOT public.can_interact() THEN RAISE EXCEPTION 'Sua conta está com essa função restrita.'; END IF;
+
+  -- Reaproveita a conversa existente. Inclui as que eu criei e depois saí: sem isso,
+  -- sair e abrir de novo permitiria mandar quantos pedidos quisesse.
+  SELECT c.id INTO conv
+  FROM public.conversations c
+  JOIN public.conversation_participants b ON b.conversation_id = c.id AND b.user_id = target
+  WHERE c.created_by = me OR public.is_conversation_participant(c.id, me)
+  ORDER BY c.created_at
+  LIMIT 1;
+
+  IF conv IS NOT NULL THEN
+    INSERT INTO public.conversation_participants (conversation_id, user_id)
+    VALUES (conv, me)
+    ON CONFLICT DO NOTHING;
+    -- Abrir pelo perfil traz de volta uma conversa que eu tinha arquivado
+    UPDATE public.conversation_participants SET is_archived = false
+    WHERE conversation_id = conv AND user_id = me AND is_archived;
+    -- Viraram conexão depois do pedido: a conversa deixa de ser pedido
+    IF public.are_connected(me, target) THEN
+      UPDATE public.conversations SET is_pending_request = false WHERE id = conv AND is_pending_request;
+    END IF;
+  ELSE
+    IF NOT public.are_connected(me, target) THEN
+      IF NOT public.recebe_pedido_de(target, me) THEN
+        RAISE EXCEPTION 'Este perfil só recebe pedidos de conversa de perfis verificados ou que ele segue.';
+      END IF;
+      IF NOT public.perfil_verificado(me) AND (
+        SELECT count(*) FROM public.conversations WHERE created_by = me AND created_at > now() - interval '1 day') >= 10 THEN
+        RAISE EXCEPTION 'Você chegou ao limite de 10 pedidos de conversa por dia. Verifique sua idade em Configurações para enviar sem limite.';
+      END IF;
+    END IF;
+    INSERT INTO public.conversations (created_by, is_pending_request)
+    VALUES (me, NOT public.are_connected(me, target))
+    RETURNING id INTO conv;
+    INSERT INTO public.conversation_participants (conversation_id, user_id)
+    VALUES (conv, me), (conv, target);
+  END IF;
+
+  RETURN conv;
+END;
+$$;
+
+CREATE TABLE IF NOT EXISTS public.novos_anunciados (
+  user_id UUID PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+  anunciado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+  avisados INTEGER NOT NULL DEFAULT 0
+);
+ALTER TABLE public.novos_anunciados ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.novos_anunciados FROM anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.anunciar_novos_perto()
+RETURNS INTEGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  n RECORD;
+  k INTEGER;
+  total INTEGER := 0;
+BEGIN
+  FOR n IN
+    SELECT p.id, p.display_name, p.profile_type, public.norm_uf(pp.state) AS uf
+    FROM public.profiles p
+    JOIN public.profile_private pp ON pp.user_id = p.id
+    JOIN auth.users u ON u.id = p.id
+    WHERE p.created_at > now() - interval '2 days'
+      AND u.email_confirmed_at IS NOT NULL
+      AND p.status NOT IN ('blocked', 'suspended')
+      AND p.location_privacy <> 'hidden'
+      AND public.norm_uf(pp.state) <> ''
+      AND NOT EXISTS (SELECT 1 FROM public.novos_anunciados a WHERE a.user_id = p.id)
+    ORDER BY p.created_at
+    LIMIT 20
+  LOOP
+    INSERT INTO public.notifications (user_id, actor_id, type, title, message, reference_id, category, link)
+    SELECT r.id, n.id, 'novo_perto', 'Novo perfil perto de você',
+           n.display_name || ' acabou de entrar no Vybelog na sua região.', n.id::text, 'follows', '/perfil/' || n.id
+    FROM public.profiles r
+    JOIN public.profile_private rp ON rp.user_id = r.id
+    JOIN public.user_presence up ON up.user_id = r.id
+    LEFT JOIN public.compatibility_preferences cp ON cp.profile_id = r.id
+    WHERE r.id <> n.id
+      AND public.norm_uf(rp.state) = n.uf
+      AND r.location_privacy <> 'hidden'
+      AND r.status NOT IN ('blocked', 'suspended')
+      AND up.last_seen_at > now() - interval '14 days'
+      AND (coalesce(cardinality(cp.interested_in), 0) = 0 OR public.is_interested_in(cp.interested_in, n.profile_type))
+      AND NOT public.is_blocked_between(r.id, n.id)
+      AND NOT EXISTS (SELECT 1 FROM public.notifications x
+                      WHERE x.user_id = r.id AND x.type = 'novo_perto' AND x.created_at > now() - interval '1 day')
+    ORDER BY up.last_seen_at DESC
+    LIMIT 15;
+    GET DIAGNOSTICS k = ROW_COUNT;
+    INSERT INTO public.novos_anunciados (user_id, avisados) VALUES (n.id, k);
+    total := total + k;
+  END LOOP;
+  RETURN total;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.anunciar_novos_perto() FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.push_text(p_type TEXT, p_actor UUID, p_user UUID, p_title TEXT, p_message TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  nomes BOOLEAN := coalesce((SELECT show_names FROM public.notification_preferences WHERE user_id = p_user), false);
+  quem TEXT := CASE WHEN nomes AND p_actor IS NOT NULL THEN (SELECT display_name FROM public.profiles WHERE id = p_actor) END;
+BEGIN
+  RETURN CASE
+    WHEN p_type = 'follow' THEN jsonb_build_object('t', 'Novo seguidor!', 'b', coalesce(quem || ' começou a seguir você no Vybelog.', 'Você tem um novo seguidor no Vybelog.'))
+    WHEN p_type = 'like' THEN jsonb_build_object('t', 'Nova curtida!', 'b', coalesce(quem || ' curtiu sua publicação.', 'Alguém curtiu sua publicação.'))
+    WHEN p_type IN ('comment', 'event_comment') THEN jsonb_build_object('t', 'Nova interação!', 'b', coalesce(quem || ' comentou na sua publicação.', 'Há um novo comentário para você.'))
+    WHEN p_type = 'comment_reply' THEN jsonb_build_object('t', 'Nova resposta!', 'b', coalesce(quem || ' respondeu ao seu comentário.', 'Responderam ao seu comentário.'))
+    WHEN p_type = 'mention' THEN jsonb_build_object('t', 'Você foi mencionado!', 'b', coalesce(quem || ' mencionou você.', 'Mencionaram você em uma publicação.'))
+    WHEN p_type = 'message' THEN jsonb_build_object('t', 'Nova mensagem!', 'b', coalesce('Você recebeu uma nova mensagem de ' || quem || '.', 'Você recebeu uma nova mensagem.'))
+    WHEN p_type = 'message_request' THEN jsonb_build_object('t', 'Novo pedido de mensagem', 'b', 'Alguém quer conversar com você.')
+    WHEN p_type = 'message_reaction' THEN jsonb_build_object('t', 'Nova reação!', 'b', coalesce(quem || ' reagiu à sua mensagem.', 'Alguém reagiu à sua mensagem.'))
+    WHEN p_type = 'connection_request' THEN jsonb_build_object('t', 'Pedido de conexão', 'b', coalesce(quem || ' quer se conectar com você.', 'Você recebeu um pedido de conexão.'))
+    WHEN p_type = 'connection_accepted' THEN jsonb_build_object('t', 'Conexão aceita!', 'b', coalesce(quem || ' aceitou sua conexão.', 'Um pedido de conexão foi aceito.'))
+    WHEN p_type LIKE 'vault\_%' THEN jsonb_build_object('t', 'Cofre privado', 'b', 'Há uma novidade no seu cofre privado.')
+    WHEN p_type LIKE 'event\_%' THEN jsonb_build_object('t', 'Eventos', 'b', 'Há uma novidade em um evento.')
+    WHEN p_type LIKE 'group\_%' OR p_type LIKE 'community\_%' THEN jsonb_build_object('t', 'Comunidades', 'b', 'Há uma novidade em uma comunidade.')
+    WHEN p_type = 'admin_broadcast' THEN jsonb_build_object('t', left(p_title, 80), 'b', left(p_message, 160))
+    WHEN p_type LIKE 'growth\_%' THEN jsonb_build_object('t', left(p_title, 80), 'b', left(p_message, 160))
+    WHEN p_type = 'repost' THEN jsonb_build_object('t', 'Novo repost!', 'b', coalesce(quem || ' repostou sua publicação.', 'Repostaram sua publicação.'))
+    WHEN p_type = 'story_share' THEN jsonb_build_object('t', 'Sua publicação no story!', 'b', coalesce(quem || ' colocou sua publicação no story.', 'Colocaram sua publicação em um story.'))
+    WHEN p_type = 'story_tag' THEN jsonb_build_object('t', 'Você foi marcado!', 'b', coalesce(quem || ' marcou você em um story.', 'Marcaram você em um story.'))
+    WHEN p_type = 'story_reaction' THEN jsonb_build_object('t', 'Reação no seu story!', 'b', coalesce(quem || ' reagiu ao seu story.', 'Alguém reagiu ao seu story.'))
+    WHEN p_type = 'story_comment' THEN jsonb_build_object('t', 'Comentário no seu story!', 'b', coalesce(quem || ' comentou no seu story.', 'Comentaram no seu story.'))
+    WHEN p_type = 'story_resposta' THEN jsonb_build_object('t', 'Resposta no seu story!', 'b', coalesce(quem || ' respondeu a pergunta do seu story.', 'Responderam a pergunta do seu story.'))
+    WHEN p_type = 'novo_perto' THEN jsonb_build_object('t', 'Novo perfil perto de você', 'b', coalesce(quem || ' acabou de entrar no Vybelog na sua região.', 'Alguém acabou de entrar no Vybelog na sua região.'))
+    ELSE jsonb_build_object('t', 'Vybelog', 'b', 'Você tem uma nova notificação.')
+  END;
+END;
+$$;
+
+SELECT cron.schedule('vybelog-novos-perto', '*/15 * * * *', 'SELECT public.anunciar_novos_perto()');

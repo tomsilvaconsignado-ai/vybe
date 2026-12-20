@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { pedidosFiltradosEfetivo } from '../../lib/pedidos';
 import { useApp } from '../../context/AppContext';
 import { exportOwnData } from '../../lib/activity';
 import { 
@@ -245,6 +246,29 @@ export const SettingsView: React.FC = () => {
                 currentUser.allowReposts !== false ? 'left-6' : 'left-1'
               }`} />
               <span className="sr-only">Permitir repost das minhas publicações</span>
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 pt-4 border-t border-white/[0.06]">
+            <div>
+              <h4 className="text-xs font-bold text-zinc-200">Pedidos de conversa só de perfis verificados ou que eu sigo</h4>
+              <p className="text-[12px] text-zinc-400">
+                Quem você segue e quem já é sua conexão continuam podendo falar com você.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={pedidosFiltradosEfetivo(currentUser)}
+              onClick={() => updateCurrentUser({ pedidosFiltrados: !pedidosFiltradosEfetivo(currentUser) })}
+              className={`relative w-12 h-7 rounded-full shrink-0 transition-colors cursor-pointer ${
+                pedidosFiltradosEfetivo(currentUser) ? 'bg-emerald-600' : 'bg-zinc-700'
+              }`}
+            >
+              <span className={`absolute top-1 w-5 h-5 rounded-full bg-white shadow transition-all ${
+                pedidosFiltradosEfetivo(currentUser) ? 'left-6' : 'left-1'
+              }`} />
+              <span className="sr-only">Pedidos de conversa só de perfis verificados ou que eu sigo</span>
             </button>
           </div>
         </div>

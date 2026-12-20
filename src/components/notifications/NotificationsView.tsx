@@ -23,7 +23,8 @@ import {
   Dices,
   Repeat2,
   CircleDashed,
-  PhoneMissed
+  PhoneMissed,
+  MapPin
 } from 'lucide-react';
 
 export const NotificationsView: React.FC = () => {
@@ -57,6 +58,8 @@ export const NotificationsView: React.FC = () => {
         return <ShieldCheck className="w-4 h-4 text-emerald-400" />;
       case 'follow':
         return <UserPlus className="w-4 h-4 text-fuchsia-400" />;
+      case 'novo_perto':
+        return <MapPin className="w-4 h-4 text-orange-400" />;
       case 'profile_photo_reminder':
         return <Camera className="w-4 h-4 text-amber-400" />;
       case 'admin_broadcast':
@@ -145,7 +148,7 @@ export const NotificationsView: React.FC = () => {
           <span className="text-zinc-500 whitespace-nowrap">{n.createdAt}</span>
         </p>
 
-        {n.type === 'follow' && n.actor?.id && (
+        {(n.type === 'follow' || n.type === 'novo_perto') && n.actor?.id && (
           <button
             type="button"
             onClick={e => {
@@ -157,7 +160,7 @@ export const NotificationsView: React.FC = () => {
               following.includes(n.actor.id) ? 'bg-white/[0.09] text-white hover:bg-white/[0.14]' : 'fundo-neon text-white'
             }`}
           >
-            {following.includes(n.actor.id) ? 'Seguindo' : 'Seguir de volta'}
+            {following.includes(n.actor.id) ? 'Seguindo' : n.type === 'follow' ? 'Seguir de volta' : 'Seguir'}
           </button>
         )}
       </div>

@@ -1346,7 +1346,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const startOrOpenConversation = async (targetUserId: string) => {
     const { conversationId, error } = await startConversation(targetUserId);
     if (error || !conversationId) {
-      reportFailure('abrir a conversa', error ?? 'sem id');
+      // recusas com motivo (perfil que filtra pedidos, limite diário) aparecem como o banco explicou
+      if (error && /só recebe pedidos|limite de 10 pedidos/.test(error)) notify(error);
+      else reportFailure('abrir a conversa', error ?? 'sem id');
       return;
     }
     await refreshConversations();

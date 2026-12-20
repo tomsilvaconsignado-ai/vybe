@@ -9,6 +9,7 @@ import { CreatePostModal } from './CreatePostModal';
 import { AdSlot } from '../ads/AdSlot';
 import { AvisoSeloFoto } from '../growth/AvisoSeloFoto';
 import { MissoesCard } from '../growth/MissoesCard';
+import { PertoDeVoce } from '../growth/PertoDeVoce';
 import { FaixaAoVivo } from '../aovivo/FaixaAoVivo';
 import { useSalasAoVivo } from '../aovivo/CartaoAoVivo';
 import { faixaAoVivoEm, trechoCircular } from '../../lib/aoVivo';
@@ -89,6 +90,9 @@ export const FeedView: React.FC = () => {
       {/* missões de boas-vindas e do dia, com a sequência de dias */}
       <MissoesCard className="mx-3 sm:mx-0 mt-4" onPublicar={() => setCreatePostOpen(true)}
         onVerFeed={() => document.getElementById('feed-publicacoes')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+
+      {/* primeiras duas semanas: gente ativa do mesmo estado */}
+      <PertoDeVoce className="mx-3 sm:mx-0 mt-4" />
 
       {/* Publicar: uma linha leve, sem caixa */}
       <div className="flex items-center gap-3 px-3 sm:px-1 py-3 border-b border-white/[0.06]">

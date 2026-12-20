@@ -105,6 +105,8 @@ export interface UserProfile {
   discreetModeEnabled?: boolean;
   showOnlineStatus?: boolean;         // mostra "online" (e vê o dos outros); ligado por padrão
   allowReposts?: boolean;             // deixa repostarem e levarem minhas publicações ao story; ligado por padrão
+  pedidosFiltrados?: boolean | null;  // pedidos de conversa só de verificados ou de quem sigo; null = padrão do tipo de perfil
+  criadoEm?: string;                  // data do cadastro (ISO)
   /** selos e benefícios do programa de crescimento (fundador, embaixador, VIP, destaque, indicador) */
   growth?: ProfileGrowth;
 }
